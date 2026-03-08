@@ -1,0 +1,481 @@
+@import url("https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700;800&display=swap");
+
+:root {
+  color: #0b1f33;
+  background:
+    radial-gradient(circle at top left, rgba(255, 253, 175, 0.5), transparent 28%),
+    linear-gradient(180deg, #6dd3f7 0%, #86e0ff 100%);
+  font-family: "Noto Sans JP", sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  min-height: 100%;
+  margin: 0;
+}
+
+body {
+  min-height: 100vh;
+  background:
+    radial-gradient(circle at top left, rgba(255, 253, 175, 0.5), transparent 28%),
+    linear-gradient(180deg, #6dd3f7 0%, #86e0ff 100%);
+  color: #0b1f33;
+}
+
+button,
+input,
+textarea,
+select {
+  font: inherit;
+}
+
+button {
+  border: 0;
+}
+
+.beaver-root {
+  min-height: 100vh;
+}
+
+.beaver-loading-screen,
+.beaver-identity-screen {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+
+.beaver-loading-card,
+.beaver-identity-card {
+  width: min(100%, 420px);
+  padding: 28px;
+  border-radius: 32px;
+  background: rgba(255, 255, 255, 0.95);
+  border: 3px solid #0b1f33;
+  box-shadow: 0 18px 42px rgba(11, 31, 51, 0.22);
+  text-align: center;
+}
+
+.beaver-identity-card {
+  display: grid;
+  gap: 14px;
+}
+
+.beaver-screen-logo {
+  width: min(100%, 240px);
+  height: auto;
+  margin: 0 auto 6px;
+  display: block;
+}
+
+.beaver-screen-title {
+  margin: 0;
+  color: #eb5271;
+  font-size: 1.5rem;
+  font-weight: 800;
+}
+
+.beaver-screen-input {
+  width: 100%;
+  border-radius: 16px;
+  border: 2px solid #cce7ff;
+  background: #fff;
+  padding: 14px 16px;
+  font-size: 1rem;
+}
+
+.beaver-screen-submit,
+.beaver-retry-btn {
+  width: 100%;
+  border-radius: 18px;
+  background: #eb5271;
+  color: #fff;
+  font-weight: 800;
+  padding: 14px 18px;
+  cursor: pointer;
+  box-shadow: 4px 4px 0 #2b3a4b;
+  transition: transform 0.12s ease, background 0.2s ease;
+}
+
+.beaver-screen-submit:hover,
+.beaver-retry-btn:hover,
+.beaver-send-btn:hover {
+  background: #f06a87;
+}
+
+.beaver-screen-submit:active,
+.beaver-retry-btn:active,
+.beaver-send-btn:active {
+  transform: translateY(1px);
+}
+
+.beaver-error-text {
+  color: #d9415c;
+  font-weight: 700;
+}
+
+.beaver-app {
+  min-height: 100vh;
+  height: 100vh;
+  position: relative;
+  padding: 24px 16px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.beaver-main {
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  margin-right: auto;
+  padding-right: 32px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.comment-list-wrapper {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: 100%;
+  overflow-y: auto;
+  padding-right: 8px;
+  scrollbar-width: none;
+}
+
+.comment-list-wrapper::-webkit-scrollbar {
+  display: none;
+}
+
+.message-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+
+.message-card {
+  background: rgba(255, 255, 255, 0.96);
+  padding: 14px 16px;
+  border-radius: 22px;
+  box-shadow: 0 8px 24px rgba(11, 31, 51, 0.16);
+  border: 2px solid rgba(11, 31, 51, 0.08);
+  word-break: break-word;
+}
+
+.message-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.message-name {
+  font-size: 1rem;
+}
+
+.message-time {
+  font-size: 0.78rem;
+  color: #72809a;
+}
+
+.message-text {
+  margin: 10px 0 0;
+  font-size: 1rem;
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+
+.message-stamp {
+  margin-top: 10px;
+}
+
+.message-stamp-image {
+  width: 88px;
+  height: 88px;
+  object-fit: contain;
+}
+
+.beaver-empty-state,
+.beaver-inline-error {
+  border-radius: 24px;
+  background: rgba(255, 255, 255, 0.86);
+  padding: 18px 20px;
+  box-shadow: 0 8px 24px rgba(11, 31, 51, 0.12);
+}
+
+.beaver-inline-error {
+  margin-bottom: 12px;
+  color: #d9415c;
+  font-weight: 700;
+}
+
+.beaver-comment-panel {
+  position: fixed;
+  top: 0;
+  right: 0;
+  width: 22%;
+  min-width: 280px;
+  height: 100vh;
+  background: rgba(255, 255, 255, 0.98);
+  border-radius: 30px 0 0 30px;
+  padding: 25px;
+  box-shadow: -3px 0 18px rgba(0, 0, 0, 0.15);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  border-left: 2px solid rgba(0, 0, 0, 0.05);
+}
+
+.beaver-comment-header {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.beaver-comment-title {
+  font-size: 32px;
+  font-weight: 800;
+  color: #eb5271;
+  letter-spacing: 0.04em;
+}
+
+.beaver-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.beaver-section-body {
+  width: 100%;
+}
+
+.beaver-select {
+  width: 100%;
+  padding: 10px 12px;
+  font-size: 16px;
+  border-radius: 12px;
+  border: 2px solid #cce7ff;
+  background: #fff;
+}
+
+.beaver-input-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.beaver-mobile-toggle-group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.beaver-icon-btn,
+.stamp-btn {
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  border: 2px solid #cce7ff;
+  background: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition:
+    background 0.2s ease,
+    transform 0.12s ease,
+    border-color 0.2s ease,
+    box-shadow 0.2s ease;
+}
+
+.beaver-icon-btn img,
+.stamp-btn img {
+  width: 24px;
+  height: 24px;
+  object-fit: contain;
+  pointer-events: none;
+}
+
+.beaver-icon-btn:hover,
+.stamp-btn:hover {
+  background: #e8f4ff;
+  border-color: #66b3ff;
+}
+
+.beaver-icon-btn:active,
+.stamp-btn:active {
+  background: #d9ecff;
+  border-color: #3399ff;
+  transform: scale(0.95);
+}
+
+.beaver-icon-btn.is-active,
+.stamp-btn.is-active {
+  background: #e8f4ff;
+  border-color: #66b3ff;
+  box-shadow: inset 0 0 0 1px rgba(235, 82, 113, 0.25);
+}
+
+.beaver-icon-btn:disabled,
+.stamp-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.beaver-textarea {
+  flex: 1;
+  min-height: 90px;
+  padding: 12px;
+  font-size: 15px;
+  border-radius: 12px;
+  border: 2px solid #cce7ff;
+  resize: vertical;
+  background: #fff;
+}
+
+.beaver-send-btn {
+  background: #eb5271;
+  color: #fff;
+  padding: 10px 20px;
+  font-size: 16px;
+  border-radius: 18px;
+  cursor: pointer;
+  align-self: flex-start;
+  transition: background 0.2s ease, transform 0.12s ease;
+  font-weight: 800;
+}
+
+.beaver-send-btn:disabled,
+.beaver-stamp:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.beaver-stamp-area {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 8px;
+  position: relative;
+}
+
+.beaver-stamp {
+  width: 64px;
+  height: 64px;
+  border: 2px solid #4a7299;
+  border-radius: 10px;
+  background: #fff;
+  cursor: pointer;
+  transition: transform 0.15s ease, background 0.2s ease;
+  display: grid;
+  place-items: center;
+}
+
+.beaver-stamp:hover {
+  background: #e8f4ff;
+  transform: scale(1.05);
+}
+
+.beaver-stamp:active {
+  background: #cce7ff;
+  transform: scale(0.95);
+}
+
+.beaver-stamp-image {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.beaver-stamp-overlay {
+  position: absolute;
+  inset: 0;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  font-weight: 800;
+  font-size: 20px;
+  pointer-events: none;
+  flex-direction: column;
+}
+
+.beaver-stamp-overlay span {
+  position: relative;
+  z-index: 1;
+}
+
+.beaver-stamp-overlay-fill {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  background: rgba(0, 0, 0, 0.2);
+  height: 0;
+}
+
+@media (max-width: 1000px) {
+  .beaver-app {
+    padding: 16px 12px;
+  }
+
+  .beaver-comment-panel {
+    top: auto;
+    bottom: 0;
+    width: 100%;
+    height: auto;
+    min-height: 140px;
+    border-radius: 20px 20px 0 0;
+    padding: 15px;
+    gap: 12px;
+  }
+
+  .beaver-input-row {
+    align-items: center;
+  }
+
+  .beaver-mobile-toggle-group {
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .beaver-icon-btn,
+  .stamp-btn,
+  .beaver-send-btn {
+    width: 52px;
+    height: 48px;
+    border-radius: 10px;
+    padding: 0;
+  }
+
+  .beaver-send-btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 14px;
+  }
+
+  .beaver-textarea {
+    min-height: 48px;
+    height: 48px;
+    padding: 10px;
+  }
+}
+
+@media (min-width: 1001px) {
+  .beaver-app {
+    padding-right: calc(max(22%, 280px) + 32px);
+  }
+}
