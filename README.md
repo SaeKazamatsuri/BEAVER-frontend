@@ -9,7 +9,7 @@ npm install
 Copy-Item .env.example .env
 ```
 
-必要に応じて `.env` の `VITE_API_BASE_URL` と `VITE_WS_BASE_URL` を調整してください。
+既定では `.env` の `VITE_API_BASE_URL` と `VITE_WS_BASE_URL` は `api.beaver.works` を向きます。別環境に接続する場合のみ調整してください。
 
 ## 開発
 

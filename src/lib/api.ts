@@ -9,8 +9,8 @@ import {
   isErrorResponse,
 } from "./types";
 
-const DEFAULT_API_BASE_URL = "http://127.0.0.1:5000";
-const DEFAULT_WS_BASE_URL = "ws://127.0.0.1:5000/ws";
+const DEFAULT_API_BASE_URL = "https://api.beaver.works";
+const DEFAULT_WS_BASE_URL = "wss://api.beaver.works/ws";
 
 function trimTrailingSlash(value: string): string {
   return value.replace(/\/+$/, "");
