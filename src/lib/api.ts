@@ -3,12 +3,9 @@ import type {
   CommentItem,
   CreateCommentPayload,
 } from "./types";
-import {
-  isBootstrapResponse,
-  isCommentItem,
-  isErrorResponse,
-} from "./types";
+import { isBootstrapResponse, isCommentItem, isErrorResponse } from "./types";
 
+// デフォルト API エンドポイント（本番サーバー）
 const DEFAULT_API_BASE_URL = "https://api.beaver.works";
 const DEFAULT_WS_BASE_URL = "wss://api.beaver.works/ws";
 
@@ -42,17 +39,30 @@ export function resolveApiUrl(path: string): string {
   return buildApiUrl(path).toString();
 }
 
-export function buildWsUrl(session: string): string {
+export function buildWsUrl(
+  session: string,
+  name?: string,
+  realName?: string,
+): string {
   const url = new URL(WS_BASE_URL);
   url.searchParams.set("session", session);
+  if (name) url.searchParams.set("name", name);
+  if (realName) url.searchParams.set("realName", realName);
   return url.toString();
 }
 
-export async function fetchBootstrap(rawSession: string): Promise<BootstrapResponse> {
+// Bootstrap API: コメント・スタンプ・質問・参加者を一括取得
+export async function fetchBootstrap(
+  rawSession: string,
+  name?: string,
+  realName?: string,
+): Promise<BootstrapResponse> {
   const url = buildApiUrl("/api/bootstrap");
   if (rawSession.trim().length > 0) {
     url.searchParams.set("session", rawSession);
   }
+  if (name) url.searchParams.set("name", name);
+  if (realName) url.searchParams.set("realName", realName);
 
   const response = await fetch(url);
   if (!response.ok) {
@@ -67,6 +77,7 @@ export async function fetchBootstrap(rawSession: string): Promise<BootstrapRespo
   return data;
 }
 
+// コメント投稿 API
 export async function postComment(
   payload: CreateCommentPayload,
 ): Promise<CommentItem> {

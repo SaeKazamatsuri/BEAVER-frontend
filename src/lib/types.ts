@@ -1,3 +1,5 @@
+// --- コメント関連 ---
+
 export interface CommentItem {
   id: number;
   session: string;
@@ -8,19 +10,60 @@ export interface CommentItem {
   stamp: string | null;
   stampPath: string | null;
   createdAt: string;
+  reactions: ReactionSummary[];
 }
+
+export interface ReactionSummary {
+  reactionKey: string;
+  count: number;
+  reactedByCurrentUser: boolean;
+}
+
+// --- スタンプ ---
 
 export interface StampAsset {
   name: string;
   path: string;
 }
 
+// --- AI 生成質問 ---
+
+export interface QuestionItem {
+  id: number;
+  session: string;
+  text: string;
+  createdAt: string;
+}
+
+// --- 参加者 ---
+
+export interface ParticipantItem {
+  name: string;
+  realName: string;
+  connectionCount: number;
+}
+
+// --- リアクション種別 ---
+
+export interface ReactionType {
+  key: string;
+  label: string;
+  emoji: string;
+}
+
+// --- Bootstrap レスポンス ---
+
 export interface BootstrapResponse {
   serverSessionId: string;
   session: string;
   messages: CommentItem[];
   stamps: StampAsset[];
+  questions: QuestionItem[];
+  participants: ParticipantItem[];
+  reactionTypes: ReactionType[];
 }
+
+// --- コメント投稿ペイロード ---
 
 export interface CreateCommentPayload {
   session: string;
@@ -30,14 +73,31 @@ export interface CreateCommentPayload {
   stamp: string | null;
 }
 
-export interface WsEnvelope {
-  type: "comment.created";
-  payload: CommentItem;
-}
+// --- WebSocket エンベロープ ---
+
+export type WsEnvelope =
+  | { type: "comment.created"; payload: CommentItem }
+  | { type: "question.created"; payload: QuestionItem }
+  | {
+      type: "presence.updated";
+      payload: { session: string; participants: ParticipantItem[] };
+    }
+  | {
+      type: "comment.reactions.updated";
+      payload: {
+        session: string;
+        commentId: number;
+        reactions: ReactionSummary[];
+      };
+    };
+
+// --- エラーレスポンス ---
 
 interface ErrorResponse {
   error: string;
 }
+
+// --- 型ガード ---
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -51,6 +111,15 @@ export function isErrorResponse(value: unknown): value is ErrorResponse {
   return isRecord(value) && typeof value.error === "string";
 }
 
+function isReactionSummary(value: unknown): value is ReactionSummary {
+  return (
+    isRecord(value) &&
+    typeof value.reactionKey === "string" &&
+    typeof value.count === "number" &&
+    typeof value.reactedByCurrentUser === "boolean"
+  );
+}
+
 export function isCommentItem(value: unknown): value is CommentItem {
   return (
     isRecord(value) &&
@@ -62,7 +131,12 @@ export function isCommentItem(value: unknown): value is CommentItem {
     typeof value.time === "string" &&
     isNullableString(value.stamp) &&
     isNullableString(value.stampPath) &&
-    typeof value.createdAt === "string"
+    typeof value.createdAt === "string" &&
+    // reactions は未定義（旧形式）・空配列・配列すべて許容
+    (value.reactions === undefined ||
+      value.reactions === null ||
+      (Array.isArray(value.reactions) &&
+        value.reactions.every(isReactionSummary)))
   );
 }
 
@@ -74,7 +148,37 @@ export function isStampAsset(value: unknown): value is StampAsset {
   );
 }
 
-export function isBootstrapResponse(value: unknown): value is BootstrapResponse {
+export function isQuestionItem(value: unknown): value is QuestionItem {
+  return (
+    isRecord(value) &&
+    typeof value.id === "number" &&
+    typeof value.session === "string" &&
+    typeof value.text === "string" &&
+    typeof value.createdAt === "string"
+  );
+}
+
+export function isParticipantItem(value: unknown): value is ParticipantItem {
+  return (
+    isRecord(value) &&
+    typeof value.name === "string" &&
+    typeof value.realName === "string" &&
+    typeof value.connectionCount === "number"
+  );
+}
+
+export function isReactionType(value: unknown): value is ReactionType {
+  return (
+    isRecord(value) &&
+    typeof value.key === "string" &&
+    typeof value.label === "string" &&
+    typeof value.emoji === "string"
+  );
+}
+
+export function isBootstrapResponse(
+  value: unknown,
+): value is BootstrapResponse {
   return (
     isRecord(value) &&
     typeof value.serverSessionId === "string" &&
@@ -82,14 +186,45 @@ export function isBootstrapResponse(value: unknown): value is BootstrapResponse 
     Array.isArray(value.messages) &&
     value.messages.every(isCommentItem) &&
     Array.isArray(value.stamps) &&
-    value.stamps.every(isStampAsset)
+    value.stamps.every(isStampAsset) &&
+    Array.isArray(value.questions) &&
+    value.questions.every(isQuestionItem) &&
+    Array.isArray(value.participants) &&
+    value.participants.every(isParticipantItem) &&
+    Array.isArray(value.reactionTypes) &&
+    value.reactionTypes.every(isReactionType)
   );
 }
 
 export function isWsEnvelope(value: unknown): value is WsEnvelope {
-  return (
-    isRecord(value) &&
-    value.type === "comment.created" &&
-    isCommentItem(value.payload)
-  );
+  if (!isRecord(value)) return false;
+
+  if (value.type === "comment.created") {
+    return isCommentItem(value.payload);
+  }
+  if (value.type === "question.created") {
+    return isQuestionItem(value.payload);
+  }
+  if (value.type === "presence.updated") {
+    return (
+      isRecord(value.payload) &&
+      typeof (value.payload as Record<string, unknown>).session === "string" &&
+      Array.isArray((value.payload as Record<string, unknown>).participants) &&
+      (
+        (value.payload as Record<string, unknown>).participants as unknown[]
+      ).every(isParticipantItem)
+    );
+  }
+  if (value.type === "comment.reactions.updated") {
+    const p = value.payload as Record<string, unknown>;
+    return (
+      isRecord(p) &&
+      typeof p.session === "string" &&
+      typeof p.commentId === "number" &&
+      Array.isArray(p.reactions) &&
+      (p.reactions as unknown[]).every(isReactionSummary)
+    );
+  }
+
+  return false;
 }

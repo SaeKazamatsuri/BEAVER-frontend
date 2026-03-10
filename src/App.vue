@@ -6,21 +6,27 @@ import {
   onMounted,
   ref,
   watch,
-  type CSSProperties,
 } from "vue";
 
 import logoUrl from "./assets/BEAVERlogo.png";
-import stampIconUrl from "./assets/stamp-icon.png";
-import templateIconUrl from "./assets/template-icon.png";
-import { buildWsUrl, fetchBootstrap, postComment, resolveApiUrl } from "./lib/api";
+import {
+  buildWsUrl,
+  fetchBootstrap,
+  postComment,
+  resolveApiUrl,
+} from "./lib/api";
 import type {
   BootstrapResponse,
   CommentItem,
   CreateCommentPayload,
+  ParticipantItem,
+  QuestionItem,
+  ReactionType,
   StampAsset,
 } from "./lib/types";
 import { isWsEnvelope } from "./lib/types";
 
+// 定型文一覧（即時送信）
 const TEMPLATE_OPTIONS: string[] = [
   "こんにちは",
   "わかりました",
@@ -37,8 +43,13 @@ const STORAGE_KEYS = {
   serverSessionId: "beaver.frontend.serverSessionId",
 } as const;
 
+// === State ===
 const messages = ref<CommentItem[]>([]);
 const stamps = ref<StampAsset[]>([]);
+const participants = ref<ParticipantItem[]>([]);
+const latestQuestion = ref<QuestionItem | null>(null);
+const reactionTypes = ref<ReactionType[]>([]);
+
 const msg = ref("");
 const nameInput = ref("");
 const realNameInput = ref("");
@@ -47,20 +58,15 @@ const realName = ref("");
 const sessionName = ref("default");
 const serverSessionId = ref("");
 const ready = ref(false);
-const templateValue = ref("");
-const footerHeight = ref(260);
-const footerDocked = ref(false);
-const cooldownActive = ref(false);
-const cooldownRemaining = ref(0);
-const stampExpanded = ref(true);
-const templateExpanded = ref(true);
 const bootstrapPending = ref(true);
 const loadError = ref("");
 const submitPending = ref(false);
-const listWrapper = ref<HTMLElement | null>(null);
-const footer = ref<HTMLElement | null>(null);
+const cooldownActive = ref(false);
+const cooldownRemaining = ref(0);
 
-let footerResizeObserver: ResizeObserver | null = null;
+const listWrapper = ref<HTMLElement | null>(null);
+const msgInput = ref<HTMLTextAreaElement | null>(null);
+
 let cooldownIntervalId: number | null = null;
 let reconnectTimeoutId: number | null = null;
 let socket: WebSocket | null = null;
@@ -69,38 +75,18 @@ let reconnectAttempts = 0;
 
 const cooldownDuration = 5;
 
-const appStyle = computed<CSSProperties>(() => {
-  if (!footerDocked.value) {
-    return {};
-  }
+const hasBootstrapped = computed<boolean>(
+  () => serverSessionId.value.length > 0,
+);
 
-  return {
-    paddingBottom: `${footerHeight.value + 24}px`,
-  };
-});
-
-const listWrapperStyle = computed<CSSProperties>(() => {
-  if (!footerDocked.value) {
-    return { height: "100%" };
-  }
-
-  return {
-    height: `calc(100vh - ${footerHeight.value + 40}px)`,
-  };
-});
-
-const overlayHeightPercent = computed<number>(() => {
-  const value = (cooldownRemaining.value / cooldownDuration) * 100;
-  return Math.max(0, Math.min(100, value));
-});
-
-const hasBootstrapped = computed<boolean>(() => serverSessionId.value.length > 0);
+// === セッション読み取り ===
 
 function readSessionQuery(): string {
   const params = new URLSearchParams(window.location.search);
-  const value = params.get("session");
-  return value?.trim() ?? "";
+  return params.get("session")?.trim() ?? "";
 }
+
+// === LocalStorage ===
 
 function clearStoredIdentity(): void {
   localStorage.removeItem(STORAGE_KEYS.username);
@@ -138,6 +124,8 @@ function persistIdentity(): void {
   localStorage.setItem(STORAGE_KEYS.serverSessionId, serverSessionId.value);
 }
 
+// === WebSocket ===
+
 function clearReconnectTimer(): void {
   if (reconnectTimeoutId !== null) {
     window.clearTimeout(reconnectTimeoutId);
@@ -147,24 +135,22 @@ function clearReconnectTimer(): void {
 
 function disconnectWebSocket(): void {
   clearReconnectTimer();
-  if (socket === null) {
-    return;
-  }
-
+  if (socket === null) return;
   socket.onclose = null;
   socket.onmessage = null;
   socket.onerror = null;
-  if (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING) {
+  if (
+    socket.readyState === WebSocket.OPEN ||
+    socket.readyState === WebSocket.CONNECTING
+  ) {
     socket.close();
   }
   socket = null;
 }
 
 function scheduleReconnect(): void {
-  if (destroyed || reconnectTimeoutId !== null || bootstrapPending.value) {
+  if (destroyed || reconnectTimeoutId !== null || bootstrapPending.value)
     return;
-  }
-
   reconnectAttempts += 1;
   const delayMs = Math.min(5000, reconnectAttempts * 1000);
   reconnectTimeoutId = window.setTimeout(() => {
@@ -173,23 +159,30 @@ function scheduleReconnect(): void {
   }, delayMs);
 }
 
-function resolveStampPath(path: string | null): string {
-  return path === null ? "" : resolveApiUrl(path);
-}
-
-function appendMessage(message: CommentItem): void {
-  if (messages.value.some((entry) => entry.id === message.id)) {
-    return;
-  }
-  messages.value = [...messages.value, message];
-  void scrollToBottom();
-}
-
 function connectWebSocket(): void {
   disconnectWebSocket();
-  const websocket = new WebSocket(buildWsUrl(sessionName.value));
+  const ws = new WebSocket(
+    buildWsUrl(
+      sessionName.value,
+      username.value || undefined,
+      realName.value || undefined,
+    ),
+  );
 
-  websocket.onmessage = (event: MessageEvent<string>) => {
+  ws.onopen = () => {
+    reconnectAttempts = 0;
+  };
+
+  ws.onerror = () => {
+    ws.close();
+  };
+
+  ws.onclose = () => {
+    socket = null;
+    scheduleReconnect();
+  };
+
+  ws.onmessage = (event: MessageEvent<string>) => {
     let parsed: unknown;
     try {
       parsed = JSON.parse(event.data) as unknown;
@@ -197,28 +190,43 @@ function connectWebSocket(): void {
       return;
     }
 
-    if (!isWsEnvelope(parsed) || parsed.payload.session !== sessionName.value) {
-      return;
+    if (!isWsEnvelope(parsed)) return;
+
+    // comment.created
+    if (parsed.type === "comment.created") {
+      if (parsed.payload.session !== sessionName.value) return;
+      appendMessage(parsed.payload);
     }
-
-    appendMessage(parsed.payload);
+    // question.created: 最新質問を上書き
+    else if (parsed.type === "question.created") {
+      if (parsed.payload.session !== sessionName.value) return;
+      latestQuestion.value = parsed.payload;
+    }
+    // presence.updated: 参加者リスト更新
+    else if (parsed.type === "presence.updated") {
+      if (parsed.payload.session !== sessionName.value) return;
+      participants.value = [...parsed.payload.participants];
+    }
+    // comment.reactions.updated: リアクション更新
+    else if (parsed.type === "comment.reactions.updated") {
+      if (parsed.payload.session !== sessionName.value) return;
+      const idx = messages.value.findIndex(
+        (m) => m.id === parsed.payload.commentId,
+      );
+      if (idx !== -1) {
+        messages.value = messages.value.map((m) =>
+          m.id === parsed.payload.commentId
+            ? { ...m, reactions: parsed.payload.reactions }
+            : m,
+        );
+      }
+    }
   };
 
-  websocket.onerror = () => {
-    websocket.close();
-  };
-
-  websocket.onopen = () => {
-    reconnectAttempts = 0;
-  };
-
-  websocket.onclose = () => {
-    socket = null;
-    scheduleReconnect();
-  };
-
-  socket = websocket;
+  socket = ws;
 }
+
+// === Bootstrap ===
 
 async function loadBootstrap(): Promise<void> {
   bootstrapPending.value = true;
@@ -226,109 +234,57 @@ async function loadBootstrap(): Promise<void> {
   disconnectWebSocket();
 
   try {
-    const response: BootstrapResponse = await fetchBootstrap(readSessionQuery());
+    const response: BootstrapResponse =
+      await fetchBootstrap(readSessionQuery());
     serverSessionId.value = response.serverSessionId;
     sessionName.value = response.session;
     messages.value = [...response.messages];
     stamps.value = [...response.stamps];
+    participants.value = [...response.participants];
+    reactionTypes.value = [...response.reactionTypes];
+
+    // 質問は最新1件のみ保持
+    const qs = response.questions;
+    latestQuestion.value = qs.length > 0 ? (qs[qs.length - 1] ?? null) : null;
+
     syncStoredIdentity(response.serverSessionId);
     reconnectAttempts = 0;
     await nextTick();
-    updateFooterDocked();
-    updateFooterHeight();
     void scrollToBottom();
     connectWebSocket();
   } catch (error) {
     loadError.value =
-      error instanceof Error ? error.message : "初期データの取得に失敗しました。";
+      error instanceof Error
+        ? error.message
+        : "初期データの取得に失敗しました。";
   } finally {
     bootstrapPending.value = false;
   }
 }
 
-function updateFooterDocked(): void {
-  const docked = window.innerWidth <= 1000;
-  if (docked !== footerDocked.value) {
-    footerDocked.value = docked;
-    stampExpanded.value = !docked;
-    templateExpanded.value = !docked;
-    void scrollToBottom();
-  }
+// === メッセージ操作 ===
+
+function resolveStampPath(path: string | null): string {
+  return path === null ? "" : resolveApiUrl(path);
 }
 
-function updateFooterHeight(): void {
-  const element = footer.value;
-  if (element === null) {
-    return;
-  }
-
-  const height = Math.max(260, Math.round(element.getBoundingClientRect().height));
-  if (height !== footerHeight.value) {
-    footerHeight.value = height;
-    void scrollToBottom();
-  }
-  updateFooterDocked();
-}
-
-function stopObservingFooter(): void {
-  footerResizeObserver?.disconnect();
-  footerResizeObserver = null;
-}
-
-function observeFooter(): void {
-  stopObservingFooter();
-  if (!ready.value || footer.value === null) {
-    return;
-  }
-
-  footerResizeObserver = new ResizeObserver((entries) => {
-    const entry = entries[0];
-    if (entry === undefined) {
-      return;
-    }
-
-    const height = Math.max(260, Math.round(entry.contentRect.height));
-    if (height !== footerHeight.value) {
-      footerHeight.value = height;
-      void scrollToBottom();
-    }
-    updateFooterDocked();
-  });
-  footerResizeObserver.observe(footer.value);
-  updateFooterHeight();
+function appendMessage(message: CommentItem): void {
+  if (messages.value.some((m) => m.id === message.id)) return;
+  messages.value = [...messages.value, message];
+  void scrollToBottom();
 }
 
 async function scrollToBottom(): Promise<void> {
   await nextTick();
-  const element = listWrapper.value;
-  if (element !== null) {
-    element.scrollTop = element.scrollHeight;
-  }
+  const el = listWrapper.value;
+  if (el !== null) el.scrollTop = el.scrollHeight;
 }
 
-function clearCooldownInterval(): void {
-  if (cooldownIntervalId !== null) {
-    window.clearInterval(cooldownIntervalId);
-    cooldownIntervalId = null;
-  }
-}
+// === 送信処理 ===
 
-function startCooldown(): void {
-  clearCooldownInterval();
-  cooldownActive.value = true;
-  cooldownRemaining.value = cooldownDuration;
-
-  const tickMs = 100;
-  cooldownIntervalId = window.setInterval(() => {
-    cooldownRemaining.value = Math.max(0, cooldownRemaining.value - tickMs / 1000);
-    if (cooldownRemaining.value <= 0) {
-      clearCooldownInterval();
-      cooldownActive.value = false;
-    }
-  }, tickMs);
-}
-
-async function submitComment(payload: CreateCommentPayload): Promise<CommentItem> {
+async function submitComment(
+  payload: CreateCommentPayload,
+): Promise<CommentItem> {
   submitPending.value = true;
   try {
     return await postComment(payload);
@@ -339,9 +295,7 @@ async function submitComment(payload: CreateCommentPayload): Promise<CommentItem
 
 async function sendComment(): Promise<void> {
   const text = msg.value.trim();
-  if (!ready.value || text.length === 0 || submitPending.value) {
-    return;
-  }
+  if (!ready.value || text.length === 0 || submitPending.value) return;
 
   try {
     const created = await submitComment({
@@ -353,16 +307,75 @@ async function sendComment(): Promise<void> {
     });
     appendMessage(created);
     msg.value = "";
+    await nextTick();
+    msgInput.value?.focus();
   } catch (error) {
-    window.alert(error instanceof Error ? error.message : "コメント送信に失敗しました。");
+    window.alert(
+      error instanceof Error ? error.message : "コメント送信に失敗しました。",
+    );
   }
 }
 
-async function sendStamp(stampName: string): Promise<void> {
-  if (!ready.value || cooldownActive.value || submitPending.value) {
-    return;
+// 定型文を即時送信
+async function sendTemplate(text: string): Promise<void> {
+  if (!ready.value || submitPending.value) return;
+  try {
+    const created = await submitComment({
+      session: sessionName.value,
+      name: username.value,
+      realName: realName.value,
+      text,
+      stamp: null,
+    });
+    appendMessage(created);
+  } catch (error) {
+    window.alert(
+      error instanceof Error ? error.message : "送信に失敗しました。",
+    );
   }
+}
 
+// AI質問ショートカットを即時送信
+async function sendQuestion(): Promise<void> {
+  if (!ready.value || submitPending.value || latestQuestion.value === null)
+    return;
+  await sendTemplate(latestQuestion.value.text);
+}
+
+// スタンプクールダウン
+function clearCooldownInterval(): void {
+  if (cooldownIntervalId !== null) {
+    window.clearInterval(cooldownIntervalId);
+    cooldownIntervalId = null;
+  }
+}
+
+function startCooldown(): void {
+  clearCooldownInterval();
+  cooldownActive.value = true;
+  cooldownRemaining.value = cooldownDuration;
+  const tickMs = 100;
+  cooldownIntervalId = window.setInterval(() => {
+    cooldownRemaining.value = Math.max(
+      0,
+      cooldownRemaining.value - tickMs / 1000,
+    );
+    if (cooldownRemaining.value <= 0) {
+      clearCooldownInterval();
+      cooldownActive.value = false;
+    }
+  }, tickMs);
+}
+
+const overlayHeightPercent = computed<number>(() => {
+  return Math.max(
+    0,
+    Math.min(100, (cooldownRemaining.value / cooldownDuration) * 100),
+  );
+});
+
+async function sendStamp(stampName: string): Promise<void> {
+  if (!ready.value || cooldownActive.value || submitPending.value) return;
   try {
     const created = await submitComment({
       session: sessionName.value,
@@ -374,9 +387,13 @@ async function sendStamp(stampName: string): Promise<void> {
     appendMessage(created);
     startCooldown();
   } catch (error) {
-    window.alert(error instanceof Error ? error.message : "スタンプ送信に失敗しました。");
+    window.alert(
+      error instanceof Error ? error.message : "スタンプ送信に失敗しました。",
+    );
   }
 }
+
+// === 名前入力 ===
 
 function saveName(): void {
   const displayName = nameInput.value.trim();
@@ -385,69 +402,49 @@ function saveName(): void {
     window.alert("ニックネームと本名を入力してください。");
     return;
   }
-
   username.value = displayName;
   realName.value = actualName;
   ready.value = true;
   persistIdentity();
 }
 
-function applyTemplate(): void {
-  if (templateValue.value.length > 0) {
-    msg.value = templateValue.value;
-  }
-}
-
-function toggleStampArea(): void {
-  if (!footerDocked.value) {
-    return;
-  }
-  stampExpanded.value = !stampExpanded.value;
-}
-
-function toggleTemplateArea(): void {
-  if (!footerDocked.value) {
-    return;
-  }
-  templateExpanded.value = !templateExpanded.value;
-}
+// === ライフサイクル ===
 
 watch(ready, async (value) => {
-  if (!value) {
-    stopObservingFooter();
-    return;
-  }
-
+  if (!value) return;
   await nextTick();
-  observeFooter();
   void scrollToBottom();
 });
 
 onMounted(() => {
-  updateFooterDocked();
-  window.addEventListener("resize", updateFooterHeight);
   void loadBootstrap();
 });
 
 onBeforeUnmount(() => {
   destroyed = true;
-  stopObservingFooter();
   clearCooldownInterval();
   disconnectWebSocket();
-  window.removeEventListener("resize", updateFooterHeight);
 });
 </script>
 
 <template>
   <div class="beaver-root">
-    <div v-if="bootstrapPending && !hasBootstrapped" class="beaver-loading-screen">
+    <!-- ロード中 -->
+    <div
+      v-if="bootstrapPending && !hasBootstrapped"
+      class="beaver-loading-screen"
+    >
       <div class="beaver-loading-card">
         <img :src="logoUrl" alt="BEAVER Logo" class="beaver-screen-logo" />
         <p>コメント画面を読み込んでいます...</p>
       </div>
     </div>
 
-    <div v-else-if="loadError.length > 0 && !hasBootstrapped" class="beaver-loading-screen">
+    <!-- エラー画面 -->
+    <div
+      v-else-if="loadError.length > 0 && !hasBootstrapped"
+      class="beaver-loading-screen"
+    >
       <div class="beaver-loading-card">
         <img :src="logoUrl" alt="BEAVER Logo" class="beaver-screen-logo" />
         <p class="beaver-error-text">{{ loadError }}</p>
@@ -457,6 +454,7 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
+    <!-- 名前入力画面 -->
     <div v-else-if="!ready" class="beaver-identity-screen">
       <div class="beaver-identity-card">
         <img :src="logoUrl" alt="BEAVER Logo" class="beaver-screen-logo" />
@@ -464,14 +462,16 @@ onBeforeUnmount(() => {
         <input
           v-model.trim="nameInput"
           type="text"
-          placeholder="ニックネーム（表示用の名前）"
+          placeholder="ニックネーム（表示用）"
           class="beaver-screen-input"
+          @keyup.enter="saveName"
         />
         <input
           v-model.trim="realNameInput"
           type="text"
           placeholder="本名（記録用）"
           class="beaver-screen-input"
+          @keyup.enter="saveName"
         />
         <button type="button" class="beaver-screen-submit" @click="saveName">
           OK
@@ -479,19 +479,28 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <div v-else class="beaver-app" :style="appStyle">
+    <!-- メイン画面（2カラム） -->
+    <div v-else class="beaver-app">
+      <!-- ── 左ペイン: メッセージ一覧 ── -->
       <main class="beaver-main">
-        <div ref="listWrapper" class="comment-list-wrapper" :style="listWrapperStyle">
-          <div v-if="loadError.length > 0" class="beaver-inline-error">
-            {{ loadError }}
-          </div>
+        <!-- エラー表示 -->
+        <div v-if="loadError.length > 0" class="beaver-inline-error">
+          {{ loadError }}
+        </div>
 
+        <!-- メッセージ一覧 -->
+        <div ref="listWrapper" class="comment-list-wrapper">
           <ul v-if="messages.length > 0" class="message-list">
-            <li v-for="message in messages" :key="message.id" class="message-card">
+            <li
+              v-for="message in messages"
+              :key="message.id"
+              class="message-card"
+            >
               <div class="message-header">
                 <strong class="message-name">{{ message.name }}</strong>
                 <span class="message-time">{{ message.time }}</span>
               </div>
+              <!-- スタンプ -->
               <div v-if="message.stampPath !== null" class="message-stamp">
                 <img
                   :src="resolveStampPath(message.stampPath)"
@@ -499,73 +508,102 @@ onBeforeUnmount(() => {
                   class="message-stamp-image"
                 />
               </div>
+              <!-- テキスト -->
               <p v-else class="message-text">{{ message.text }}</p>
             </li>
           </ul>
-
           <div v-else class="beaver-empty-state">
             まだコメントはありません。
           </div>
         </div>
+
+        <!-- ── 送信エリア（左下固定） ── -->
+        <div class="beaver-bottom-area">
+          <!-- AI質問ショートカット（最新1件） -->
+          <div v-if="latestQuestion !== null" class="beaver-question-bar">
+            <span class="beaver-question-badge">💡 AI質問</span>
+            <button
+              type="button"
+              class="beaver-question-btn"
+              :disabled="submitPending"
+              @click="sendQuestion"
+            >
+              {{ latestQuestion.text }}
+            </button>
+          </div>
+
+          <!-- テキスト入力＋送信 -->
+          <form class="beaver-input-row" @submit.prevent="sendComment">
+            <textarea
+              ref="msgInput"
+              v-model.trim="msg"
+              class="beaver-textarea"
+              placeholder="コメントを入力... (Ctrl+Enter で送信)"
+              rows="2"
+              @keydown.ctrl.enter.prevent="sendComment"
+            />
+            <button
+              type="submit"
+              class="beaver-send-btn"
+              :disabled="submitPending || msg.length === 0"
+            >
+              送信
+            </button>
+          </form>
+        </div>
       </main>
 
-      <aside ref="footer" class="beaver-comment-panel">
-        <div class="beaver-comment-header">
-          <div class="beaver-comment-title">comment</div>
+      <!-- ── 右ペイン: サイドバー ── -->
+      <aside class="beaver-sidebar">
+        <!-- ロゴ -->
+        <div class="beaver-sidebar-header">
+          <img :src="logoUrl" alt="BEAVER" class="beaver-sidebar-logo" />
         </div>
 
-        <section class="beaver-section">
-          <div v-show="!footerDocked || templateExpanded" class="beaver-section-body">
-            <select
-              id="templates"
-              v-model="templateValue"
-              class="beaver-select"
-              @change="applyTemplate"
+        <!-- メンバー一覧 -->
+        <section class="beaver-sidebar-section">
+          <h3 class="beaver-sidebar-title">👥 メンバー</h3>
+          <ul class="beaver-member-list">
+            <li
+              v-for="p in participants"
+              :key="p.name"
+              class="beaver-member-item"
             >
-              <option value="">-------- 定型文を選択 --------</option>
-              <option v-for="option in TEMPLATE_OPTIONS" :key="option" :value="option">
-                {{ option }}
-              </option>
-            </select>
+              <span class="beaver-member-avatar">{{
+                p.name.charAt(0).toUpperCase()
+              }}</span>
+              <span class="beaver-member-name">{{ p.name }}</span>
+              <span v-if="p.connectionCount > 1" class="beaver-member-count"
+                >×{{ p.connectionCount }}</span
+              >
+            </li>
+            <li v-if="participants.length === 0" class="beaver-member-empty">
+              接続中のメンバーなし
+            </li>
+          </ul>
+        </section>
+
+        <!-- 定型文（即時送信ボタン群） -->
+        <section class="beaver-sidebar-section">
+          <h3 class="beaver-sidebar-title">📝 定型文</h3>
+          <div class="beaver-template-grid">
+            <button
+              v-for="tmpl in TEMPLATE_OPTIONS"
+              :key="tmpl"
+              type="button"
+              class="beaver-template-btn"
+              :disabled="submitPending"
+              @click="sendTemplate(tmpl)"
+            >
+              {{ tmpl }}
+            </button>
           </div>
         </section>
 
-        <form class="beaver-input-row" @submit.prevent="sendComment">
-          <div v-if="footerDocked" class="beaver-mobile-toggle-group">
-            <button
-              type="button"
-              class="stamp-btn"
-              :class="{ 'is-active': stampExpanded }"
-              :aria-pressed="stampExpanded"
-              aria-label="スタンプの表示切り替え"
-              @click="toggleStampArea"
-            >
-              <img :src="stampIconUrl" alt="スタンプ" />
-            </button>
-            <button
-              type="button"
-              class="beaver-icon-btn"
-              :class="{ 'is-active': templateExpanded }"
-              :aria-pressed="templateExpanded"
-              aria-label="定型文の表示切り替え"
-              @click="toggleTemplateArea"
-            >
-              <img :src="templateIconUrl" alt="定型文" />
-            </button>
-          </div>
-
-          <textarea
-            v-model.trim="msg"
-            class="beaver-textarea"
-            placeholder="コメントの内容を入力..."
-          ></textarea>
-          <button type="submit" class="beaver-send-btn" :disabled="submitPending">
-            送信
-          </button>
-        </form>
-
-        <section class="beaver-section">
-          <div v-show="!footerDocked || stampExpanded" class="beaver-stamp-area">
+        <!-- スタンプ（常時表示） -->
+        <section class="beaver-sidebar-section">
+          <h3 class="beaver-sidebar-title">🎨 スタンプ</h3>
+          <div class="beaver-stamp-area">
             <button
               v-for="stamp in stamps"
               :key="stamp.name"
@@ -582,11 +620,12 @@ onBeforeUnmount(() => {
               />
             </button>
 
+            <!-- クールダウンオーバーレイ -->
             <div v-show="cooldownActive" class="beaver-stamp-overlay">
               <div
                 class="beaver-stamp-overlay-fill"
                 :style="{ height: `${overlayHeightPercent}%` }"
-              ></div>
+              />
               <span>{{ Math.ceil(cooldownRemaining) }}</span>
             </div>
           </div>
