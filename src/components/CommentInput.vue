@@ -26,14 +26,35 @@ const emit = defineEmits<{
   (e: "toggle-stamp-animations"): void;
 }>();
 
+const APP_VIEWPORT_HEIGHT_CSS_VAR = "--app-viewport-height";
+
 const msg = ref("");
 const msgInput = ref<HTMLTextAreaElement | null>(null);
+const inputRow = ref<HTMLFormElement | null>(null);
 
 // スマホ判定
 const isMobile = ref(false);
 
-function checkMobile() {
+function checkMobile(): void {
   isMobile.value = window.innerWidth <= 768;
+}
+
+function syncAppViewportHeight(): void {
+  const viewportHeight = window.visualViewport?.height ?? window.innerHeight;
+  document.documentElement.style.setProperty(
+    APP_VIEWPORT_HEIGHT_CSS_VAR,
+    `${Math.max(0, Math.round(viewportHeight))}px`,
+  );
+}
+
+function handleInputFocus(): void {
+  window.requestAnimationFrame(() => {
+    syncAppViewportHeight();
+    inputRow.value?.scrollIntoView({
+      block: "nearest",
+      inline: "nearest",
+    });
+  });
 }
 
 onMounted(() => {
@@ -93,13 +114,18 @@ defineExpose({ msgInput });
     </div>
 
     <!-- 下段：テキスト入力＋送信 -->
-    <form class="beaver-input-row" @submit.prevent="handleSubmit">
+    <form
+      ref="inputRow"
+      class="beaver-input-row"
+      @submit.prevent="handleSubmit"
+    >
       <textarea
         ref="msgInput"
         v-model.trim="msg"
         class="beaver-textarea"
         :placeholder="isMobile ? 'コメントを入力' : 'コメントを入力 (Ctrl+Enterで送信)'"
         rows="1"
+        @focus="handleInputFocus"
         @keydown.ctrl.enter.prevent="handleSubmit"
       />
       <button

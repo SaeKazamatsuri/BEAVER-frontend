@@ -81,8 +81,22 @@ const hasBootstrapped = computed<boolean>(
   () => serverSessionId.value.length > 0,
 );
 
+const APP_VIEWPORT_HEIGHT_CSS_VAR = "--app-viewport-height";
+
 // 受信済みメッセージのIDを管理し、重複処理を防ぐ
 const seenMessageIds = new Set<number>();
+
+function readViewportHeight(): number {
+  const viewportHeight = window.visualViewport?.height ?? window.innerHeight;
+  return Math.max(0, Math.round(viewportHeight));
+}
+
+function syncAppViewportHeight(): void {
+  document.documentElement.style.setProperty(
+    APP_VIEWPORT_HEIGHT_CSS_VAR,
+    `${readViewportHeight()}px`,
+  );
+}
 
 // === セッション読み取り ===
 
@@ -497,11 +511,19 @@ watch(ready, async (value) => {
 });
 
 onMounted(() => {
+  syncAppViewportHeight();
+  window.addEventListener("resize", syncAppViewportHeight);
+  window.addEventListener("orientationchange", syncAppViewportHeight);
+  window.visualViewport?.addEventListener("resize", syncAppViewportHeight);
   void loadBootstrap();
 });
 
 onBeforeUnmount(() => {
   destroyed = true;
+  window.removeEventListener("resize", syncAppViewportHeight);
+  window.removeEventListener("orientationchange", syncAppViewportHeight);
+  window.visualViewport?.removeEventListener("resize", syncAppViewportHeight);
+  document.documentElement.style.removeProperty(APP_VIEWPORT_HEIGHT_CSS_VAR);
   clearCooldownInterval();
   clearStampRemovalTimeouts();
   activeStamps.value = [];
