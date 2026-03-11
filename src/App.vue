@@ -489,7 +489,7 @@ onBeforeUnmount(() => {
       <MobileTopBar class="mobile-only" :participants="participants" />
 
       <!-- 左ペイン: スタンプ -->
-      <aside class="beaver-stamp-sidebar">
+      <aside class="beaver-stamp-sidebar pc-only">
         <p class="beaver-stamp-title">スタンプ</p>
         <StampPanel
           :stamps="stamps"
@@ -518,9 +518,15 @@ onBeforeUnmount(() => {
         <CommentInput
           :latest-question="latestQuestion"
           :submit-pending="submitPending"
+          :stamps="stamps"
+          :cooldown-active="cooldownActive"
+          :cooldown-remaining="cooldownRemaining"
+          :cooldown-duration="cooldownDuration"
+          :resolve-stamp-path="resolveStampPath"
           @send-comment="sendComment"
           @send-template="sendTemplate"
           @send-question="sendQuestion"
+          @send-stamp="sendStamp"
         />
       </main>
 

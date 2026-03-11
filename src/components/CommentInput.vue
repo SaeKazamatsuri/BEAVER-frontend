@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { ref } from "vue";
-import type { QuestionItem } from "../lib/types";
+import { ref, onMounted, onUnmounted } from "vue";
+import type { QuestionItem, StampAsset } from "../lib/types";
 import QuestionBar from "./QuestionBar.vue";
+import StampPanel from "./StampPanel.vue";
 import TemplateButtons from "./TemplateButtons.vue";
 
 // コメント入力エリアコンポーネント
@@ -9,16 +10,38 @@ import TemplateButtons from "./TemplateButtons.vue";
 const props = defineProps<{
   latestQuestion: QuestionItem | null;
   submitPending: boolean;
+  stamps: StampAsset[];
+  cooldownActive: boolean;
+  cooldownRemaining: number;
+  cooldownDuration: number;
+  resolveStampPath: (path: string | null) => string;
 }>();
 
 const emit = defineEmits<{
   (e: "send-comment", text: string): void;
   (e: "send-template", text: string): void;
   (e: "send-question"): void;
+  (e: "send-stamp", stampName: string): void;
 }>();
 
 const msg = ref("");
 const msgInput = ref<HTMLTextAreaElement | null>(null);
+
+// スマホ判定
+const isMobile = ref(false);
+
+function checkMobile() {
+  isMobile.value = window.innerWidth <= 768;
+}
+
+onMounted(() => {
+  checkMobile();
+  window.addEventListener("resize", checkMobile);
+});
+
+onUnmounted(() => {
+  window.removeEventListener("resize", checkMobile);
+});
 
 // テキスト送信
 function handleSubmit(): void {
@@ -35,6 +58,19 @@ defineExpose({ msgInput });
 
 <template>
   <div class="beaver-bottom-area">
+    <!-- スマホ専用：スタンプ横リスト -->
+    <div class="mobile-stamp-row mobile-only">
+      <StampPanel
+        :stamps="stamps"
+        :cooldown-active="cooldownActive"
+        :cooldown-remaining="cooldownRemaining"
+        :cooldown-duration="cooldownDuration"
+        :disabled="submitPending"
+        :resolve-stamp-path="resolveStampPath"
+        @send="(stampName) => emit('send-stamp', stampName)"
+      />
+    </div>
+
     <!-- 上段：AI質問 と 定型文 -->
     <div class="beaver-input-top-row">
       <!-- AI質問ショートカット -->
@@ -58,8 +94,8 @@ defineExpose({ msgInput });
         ref="msgInput"
         v-model.trim="msg"
         class="beaver-textarea"
-        placeholder="コメントを入力... (Ctrl+Enter で送信)"
-        rows="2"
+        :placeholder="isMobile ? 'コメントを入力' : 'コメントを入力 (Ctrl+Enterで送信)'"
+        rows="1"
         @keydown.ctrl.enter.prevent="handleSubmit"
       />
       <button

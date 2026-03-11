@@ -380,26 +380,11 @@ button {
   white-space: nowrap;
 }
 
-.beaver-template-delete {
-  background: transparent;
-  border: none;
-  color: var(--color-text-muted);
-  cursor: pointer;
-  padding: 0 8px;
-  font-size: 1.2rem;
-  line-height: 1;
-  border-left: 1px solid rgba(235, 82, 113, 0.2);
-}
-
-.beaver-template-delete:hover {
-  color: #d9415c;
-}
-
-.beaver-template-add {
+.beaver-template-manage {
   flex-shrink: 0;
   background: #fff;
-  border: 1.5px dashed var(--color-accent);
-  color: var(--color-accent);
+  border: 1.5px solid var(--color-border-blue);
+  color: var(--color-text-muted);
   border-radius: 8px;
   padding: 0 12px;
   font-size: 0.83rem;
@@ -409,8 +394,144 @@ button {
   transition: all 0.15s;
 }
 
-.beaver-template-add:hover {
-  background: rgba(235, 82, 113, 0.05);
+.beaver-template-manage:hover {
+  background: rgba(11, 31, 51, 0.05);
+  border-color: rgba(11, 31, 51, 0.2);
+}
+
+/* ===========================
+   モーダル用スタイル
+=========================== */
+.beaver-modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(11, 31, 51, 0.5);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 10000;
+  padding: 20px;
+}
+
+.beaver-modal-content {
+  background: var(--color-surface);
+  width: min(100%, 400px);
+  border-radius: var(--radius-card);
+  padding: 24px;
+  box-shadow: 0 12px 32px rgba(11, 31, 51, 0.2);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-height: 85vh;
+}
+
+.beaver-modal-title {
+  margin: 0;
+  font-size: 1.1rem;
+  color: var(--color-text);
+  font-weight: 800;
+  text-align: center;
+}
+
+.beaver-modal-list {
+  flex: 1;
+  overflow-y: auto;
+  min-height: 100px;
+  border: 1.5px solid var(--color-border);
+  border-radius: 12px;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.beaver-modal-list-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  background: rgba(11, 31, 51, 0.03);
+  border-radius: 8px;
+  gap: 8px;
+}
+
+.beaver-modal-list-text {
+  font-size: 0.9rem;
+  font-weight: 500;
+  word-break: break-all;
+}
+
+.beaver-modal-delete-btn {
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: 1.4rem;
+  line-height: 1;
+  padding: 0 4px;
+  border-radius: 6px;
+  transition: all 0.15s;
+  cursor: pointer;
+  border: none;
+}
+
+.beaver-modal-delete-btn:hover {
+  color: #d9415c;
+  background: rgba(217, 65, 92, 0.1);
+}
+
+.beaver-modal-add-form {
+  display: flex;
+  gap: 8px;
+}
+
+.beaver-modal-input {
+  flex: 1;
+  border: 1.5px solid var(--color-border-blue);
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-size: 0.9rem;
+  outline: none;
+  min-width: 0;
+}
+
+.beaver-modal-input:focus {
+  border-color: #66b3ff;
+}
+
+.beaver-modal-add-btn {
+  background: var(--color-accent);
+  color: #fff;
+  border-radius: 8px;
+  padding: 8px 16px;
+  font-weight: 700;
+  font-size: 0.9rem;
+  white-space: nowrap;
+  border: none;
+}
+
+.beaver-modal-add-btn:hover:not(:disabled) {
+  background: var(--color-accent-hover);
+}
+
+.beaver-modal-add-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.beaver-modal-close-btn {
+  background: var(--color-border-blue);
+  color: var(--color-text);
+  border-radius: 8px;
+  padding: 10px;
+  font-weight: 700;
+  margin-top: 4px;
+  transition: background 0.15s;
+  border: none;
+  cursor: pointer;
+  width: 100%;
+}
+
+.beaver-modal-close-btn:hover {
+  background: #b3dbff;
 }
 
 /* AI質問ショートカットバー */
@@ -875,6 +996,8 @@ button {
   flex-shrink: 0;
   background: var(--color-surface);
   border-bottom: 1.5px solid var(--color-border);
+  position: relative;
+  z-index: 100;
 }
 
 .mobile-toggle-btn {
@@ -912,6 +1035,12 @@ button {
   overflow-y: auto;
   scrollbar-width: thin;
   scrollbar-color: rgba(11, 31, 51, 0.2) transparent;
+  position: absolute;
+  top: 100%;
+  left: 0;
+  width: 100%;
+  background: var(--color-surface);
+  box-shadow: 0 4px 12px rgba(11, 31, 51, 0.15);
 }
 
 /* ===========================
@@ -926,12 +1055,12 @@ button {
     height: auto;
     flex: 1 1 auto;
     min-height: 0;
-    padding: 0 12px 10px;
+    padding: 0 16px 10px;
   }
 
   .comment-list-wrapper {
-    margin: 0 -12px;
-    padding: 4px 16px 20px;
+    margin: 0 -16px;
+    padding: 4px 16px 0;
   }
 
   .beaver-input-top-row {
@@ -949,14 +1078,41 @@ button {
     resize: vertical;
   }
 
-  .beaver-stamp-sidebar {
+  .mobile-stamp-row {
     width: 100%;
-    height: auto;
+    margin-bottom: 4px;
+  }
+
+  .mobile-stamp-row .beaver-stamp-area {
     flex-direction: row;
     overflow-x: auto;
     overflow-y: hidden;
-    padding: 8px 16px;
-    border-right: none;
-    border-bottom: 1.5px solid var(--color-border);
+    padding: 2px 0;
+    gap: 12px;
+    justify-content: flex-start;
+    min-height: auto;
+    scrollbar-width: none;
+  }
+
+  .mobile-stamp-row .beaver-stamp-area::-webkit-scrollbar {
+    display: none;
+  }
+
+  .mobile-stamp-row .beaver-stamp {
+    width: 52px;
+    height: 52px;
+    max-width: none;
+    max-height: none;
+    flex: 0 0 auto;
+  }
+
+  .animated-stamp img {
+    width: 70px;
+    height: 70px;
+  }
+
+  .animated-stamp-sender {
+    font-size: 0.6rem;
+    padding: 2px 6px;
   }
 }

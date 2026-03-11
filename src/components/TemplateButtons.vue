@@ -13,15 +13,10 @@ const emit = defineEmits<{
 const STORAGE_KEY = "beaver.frontend.templates";
 
 const templates = ref<string[]>([]);
-const defaultTemplates = [
-  "こんにちは",
-  "わかりました",
-  "スライドを一つ戻してください",
-  "作業時間を延長して欲しいです",
-  "ゆっくりお願いします",
-  "もう一度説明をお願いします",
-  "ここをもう少し詳しく教えてください",
-];
+const defaultTemplates = ["こんにちは", "ありがとうございました"];
+
+const isModalOpen = ref(false);
+const newTemplateText = ref("");
 
 onMounted(() => {
   const stored = localStorage.getItem(STORAGE_KEY);
@@ -46,10 +41,10 @@ function save() {
 }
 
 function addTemplate() {
-  const newText = window.prompt("新しい定型文を入力してください:");
-  if (newText && newText.trim().length > 0) {
-    templates.value.push(newText.trim());
+  if (newTemplateText.value.trim().length > 0) {
+    templates.value.push(newTemplateText.value.trim());
     save();
+    newTemplateText.value = "";
   }
 }
 
@@ -58,6 +53,15 @@ function removeTemplate(index: number) {
     templates.value.splice(index, 1);
     save();
   }
+}
+
+function openModal() {
+  isModalOpen.value = true;
+}
+
+function closeModal() {
+  isModalOpen.value = false;
+  newTemplateText.value = "";
 }
 </script>
 
@@ -73,23 +77,46 @@ function removeTemplate(index: number) {
           type="button"
           class="beaver-template-btn"
           :disabled="disabled"
-          @title="tmpl"
+          :title="tmpl"
           @click="emit('send', tmpl)"
         >
           {{ tmpl }}
         </button>
-        <button
-          type="button"
-          class="beaver-template-delete"
-          title="削除"
-          @click="removeTemplate(idx)"
-        >
-          &times;
+      </div>
+      <button type="button" class="beaver-template-manage" @click="openModal">
+        ⚙️ 定型文を管理
+      </button>
+    </div>
+
+    <!-- 定型文管理モーダル -->
+    <div v-if="isModalOpen" class="beaver-modal-overlay" @click.self="closeModal">
+      <div class="beaver-modal-content">
+        <h3 class="beaver-modal-title">定型文を管理</h3>
+        
+        <div class="beaver-modal-list">
+          <div v-for="(tmpl, idx) in templates" :key="idx" class="beaver-modal-list-item">
+            <span class="beaver-modal-list-text">{{ tmpl }}</span>
+            <button class="beaver-modal-delete-btn" @click="removeTemplate(idx)" title="削除">&times;</button>
+          </div>
+        </div>
+
+        <div class="beaver-modal-add-form">
+          <input 
+            v-model="newTemplateText" 
+            type="text" 
+            placeholder="新しい定型文を入力" 
+            class="beaver-modal-input"
+            @keydown.enter.prevent="addTemplate"
+          />
+          <button type="button" class="beaver-modal-add-btn" @click="addTemplate" :disabled="!newTemplateText.trim()">
+            追加
+          </button>
+        </div>
+
+        <button type="button" class="beaver-modal-close-btn" @click="closeModal">
+          閉じる
         </button>
       </div>
-      <button type="button" class="beaver-template-add" @click="addTemplate">
-        ＋定型文を追加
-      </button>
     </div>
   </div>
 </template>
