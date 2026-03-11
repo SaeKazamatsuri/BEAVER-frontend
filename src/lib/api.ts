@@ -47,11 +47,13 @@ export function buildWsUrl(
   session: string,
   name?: string,
   realName?: string,
+  connectionId?: string,
 ): string {
   const url = new URL(WS_BASE_URL);
   url.searchParams.set("session", session);
   if (name) url.searchParams.set("name", name);
   if (realName) url.searchParams.set("realName", realName);
+  if (connectionId) url.searchParams.set("connectionId", connectionId);
   return url.toString();
 }
 
@@ -126,4 +128,32 @@ export async function toggleReaction(payload: {
   }
 
   return response.json();
+}
+
+export interface DisconnectPresencePayload {
+  session: string;
+  name: string;
+  realName: string;
+  connectionId: string;
+}
+
+export function disconnectPresence(payload: DisconnectPresencePayload): void {
+  const url = resolveApiUrl("/api/presence/disconnect");
+  const body = JSON.stringify(payload);
+
+  if (typeof navigator.sendBeacon === "function") {
+    const beaconBody = new Blob([body], { type: "application/json" });
+    if (navigator.sendBeacon(url, beaconBody)) {
+      return;
+    }
+  }
+
+  void fetch(buildApiUrl("/api/presence/disconnect"), {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body,
+    keepalive: true,
+  }).catch(() => undefined);
 }

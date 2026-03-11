@@ -11,6 +11,7 @@ import {
 import logoUrl from "./assets/BEAVERlogo.png";
 import {
   buildWsUrl,
+  disconnectPresence,
   fetchBootstrap,
   postComment,
   resolveApiUrl,
@@ -75,6 +76,8 @@ let pendingBootstrapRequests = 0;
 let latestBootstrapRequestId = 0;
 let bootstrapRequestSequence = 0;
 let hasConfirmedPresence = false;
+let activePresenceConnectionId: string | null = null;
+let lastDisconnectConnectionId: string | null = null;
 
 const cooldownDuration = 3;
 const stampAnimationDurationMs = 6000;
@@ -162,9 +165,59 @@ function clearReconnectTimer(): void {
   }
 }
 
+function createConnectionId(): string {
+  if (typeof globalThis.crypto.randomUUID === "function") {
+    return globalThis.crypto.randomUUID();
+  }
+
+  return `presence-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
+
+function buildDisconnectPresencePayload(): {
+  session: string;
+  name: string;
+  realName: string;
+  connectionId: string;
+} | null {
+  if (!ready.value) return null;
+
+  const connectionId = activePresenceConnectionId;
+  const name = username.value.trim();
+  const actualName = realName.value.trim();
+  if (
+    connectionId === null ||
+    name.length === 0 ||
+    actualName.length === 0
+  ) {
+    return null;
+  }
+
+  return {
+    session: sessionName.value,
+    name,
+    realName: actualName,
+    connectionId,
+  };
+}
+
+function notifyPresenceDisconnect(): void {
+  const payload = buildDisconnectPresencePayload();
+  if (payload === null) return;
+  if (lastDisconnectConnectionId === payload.connectionId) return;
+
+  lastDisconnectConnectionId = payload.connectionId;
+  disconnectPresence(payload);
+}
+
+function handlePageExit(): void {
+  notifyPresenceDisconnect();
+  disconnectWebSocket();
+}
+
 function disconnectWebSocket(): void {
   clearReconnectTimer();
   hasConfirmedPresence = false;
+  activePresenceConnectionId = null;
   if (socket === null) return;
   socket.onclose = null;
   socket.onmessage = null;
@@ -194,11 +247,15 @@ function connectWebSocket(
   if (destroyed || !ready.value) return;
   disconnectWebSocket();
   hasConfirmedPresence = false;
+  const connectionId = createConnectionId();
+  activePresenceConnectionId = connectionId;
+  lastDisconnectConnectionId = null;
   const ws = new WebSocket(
     buildWsUrl(
       sessionName.value,
       username.value || undefined,
       realName.value || undefined,
+      connectionId,
     ),
   );
 
@@ -219,6 +276,9 @@ function connectWebSocket(
     if (socket !== ws) return;
     socket = null;
     hasConfirmedPresence = false;
+    if (activePresenceConnectionId === connectionId) {
+      activePresenceConnectionId = null;
+    }
     scheduleReconnect();
   };
 
@@ -611,6 +671,8 @@ onMounted(() => {
   window.addEventListener("resize", syncAppViewportHeight);
   window.addEventListener("orientationchange", syncAppViewportHeight);
   window.visualViewport?.addEventListener("resize", syncAppViewportHeight);
+  window.addEventListener("pagehide", handlePageExit);
+  window.addEventListener("beforeunload", handlePageExit);
   restoreStoredIdentity();
   if (ready.value) {
     connectWebSocket();
@@ -623,11 +685,13 @@ onBeforeUnmount(() => {
   window.removeEventListener("resize", syncAppViewportHeight);
   window.removeEventListener("orientationchange", syncAppViewportHeight);
   window.visualViewport?.removeEventListener("resize", syncAppViewportHeight);
+  window.removeEventListener("pagehide", handlePageExit);
+  window.removeEventListener("beforeunload", handlePageExit);
   document.documentElement.style.removeProperty(APP_VIEWPORT_HEIGHT_CSS_VAR);
   clearCooldownInterval();
   clearStampRemovalTimeouts();
   activeStamps.value = [];
-  disconnectWebSocket();
+  handlePageExit();
 });
 </script>
 
