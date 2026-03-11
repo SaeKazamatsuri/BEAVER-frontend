@@ -11,6 +11,7 @@
     "deploy": "npm run build && wrangler deploy"
   },
   "dependencies": {
+    "@iconify/vue": "^5.0.0",
     "vue": "^3.5.0"
   },
   "devDependencies": {

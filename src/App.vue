@@ -26,6 +26,7 @@ import type {
   StampAsset,
 } from "./lib/types";
 import { isWsEnvelope } from "./lib/types";
+import { Icon } from "@iconify/vue";
 
 // コンポーネントのインポート
 import CommentInput from "./components/CommentInput.vue";
@@ -71,7 +72,10 @@ let socket: WebSocket | null = null;
 let destroyed = false;
 let reconnectAttempts = 0;
 
-const cooldownDuration = 5;
+const cooldownDuration = 3;
+const stampAnimationDurationMs = 6000;
+
+const showStampAnimations = ref(true);
 
 const hasBootstrapped = computed<boolean>(
   () => serverSessionId.value.length > 0,
@@ -291,14 +295,60 @@ function appendMessage(message: CommentItem): void {
   void scrollToBottom();
 }
 
-const activeStamps = ref<(CommentItem & { key: string })[]>([]);
+type ActiveStamp = CommentItem & {
+  key: string;
+  leftPercent: number;
+  bottomPercent: number;
+};
 
-function showStampAnimation(message: CommentItem) {
-  const key = `${message.id}-${Date.now()}`;
-  activeStamps.value.push({ ...message, key });
-  setTimeout(() => {
-    activeStamps.value = activeStamps.value.filter((s) => s.key !== key);
-  }, 4000); // 4秒後に消える
+const activeStamps = ref<ActiveStamp[]>([]);
+const stampRemovalTimeoutIds = new Map<string, number>();
+let stampAnimationSequence = 0;
+
+function createStampPosition(): Pick<
+  ActiveStamp,
+  "leftPercent" | "bottomPercent"
+> {
+  return {
+    leftPercent: Math.random() * 60 + 20,
+    bottomPercent: Math.random() * 40 + 20,
+  };
+}
+
+function clearStampRemovalTimeout(key: string): void {
+  const timeoutId = stampRemovalTimeoutIds.get(key);
+  if (timeoutId === undefined) return;
+  window.clearTimeout(timeoutId);
+  stampRemovalTimeoutIds.delete(key);
+}
+
+function clearStampRemovalTimeouts(): void {
+  stampRemovalTimeoutIds.forEach((timeoutId) => {
+    window.clearTimeout(timeoutId);
+  });
+  stampRemovalTimeoutIds.clear();
+}
+
+function removeActiveStamp(key: string): void {
+  clearStampRemovalTimeout(key);
+  activeStamps.value = activeStamps.value.filter((stamp) => stamp.key !== key);
+}
+
+function showStampAnimation(message: CommentItem): void {
+  stampAnimationSequence += 1;
+  const key = `${message.id}-${stampAnimationSequence}`;
+  activeStamps.value = [
+    ...activeStamps.value,
+    {
+      ...message,
+      key,
+      ...createStampPosition(),
+    },
+  ];
+  const timeoutId = window.setTimeout(() => {
+    removeActiveStamp(key);
+  }, stampAnimationDurationMs);
+  stampRemovalTimeoutIds.set(key, timeoutId);
 }
 
 async function scrollToBottom(): Promise<void> {
@@ -453,6 +503,8 @@ onMounted(() => {
 onBeforeUnmount(() => {
   destroyed = true;
   clearCooldownInterval();
+  clearStampRemovalTimeouts();
+  activeStamps.value = [];
   disconnectWebSocket();
 });
 </script>
@@ -490,7 +542,9 @@ onBeforeUnmount(() => {
 
       <!-- 左ペイン: スタンプ -->
       <aside class="beaver-stamp-sidebar pc-only">
-        <p class="beaver-stamp-title">スタンプ</p>
+        <p class="beaver-stamp-title">
+          <Icon icon="mdi:sticker-emoji" class="mr-1" style="vertical-align: -0.125em;" /> スタンプ
+        </p>
         <StampPanel
           :stamps="stamps"
           :cooldown-active="cooldownActive"
@@ -498,7 +552,9 @@ onBeforeUnmount(() => {
           :cooldown-duration="cooldownDuration"
           :disabled="submitPending"
           :resolve-stamp-path="resolveStampPath"
+          :show-stamp-animations="showStampAnimations"
           @send="sendStamp"
+          @toggle-animations="showStampAnimations = !showStampAnimations"
         />
       </aside>
 
@@ -523,10 +579,12 @@ onBeforeUnmount(() => {
           :cooldown-remaining="cooldownRemaining"
           :cooldown-duration="cooldownDuration"
           :resolve-stamp-path="resolveStampPath"
+          :show-stamp-animations="showStampAnimations"
           @send-comment="sendComment"
           @send-template="sendTemplate"
           @send-question="sendQuestion"
           @send-stamp="sendStamp"
+          @toggle-stamp-animations="showStampAnimations = !showStampAnimations"
         />
       </main>
 
@@ -542,15 +600,16 @@ onBeforeUnmount(() => {
       </aside>
 
       <!-- スタンプアニメーション用オーバーレイ -->
-      <div class="stamp-animation-layer">
+      <div class="stamp-animation-layer" :class="{ 'is-hidden': !showStampAnimations }">
         <transition-group name="stamp-pop">
           <div
             v-for="stamp in activeStamps"
             :key="stamp.key"
             class="animated-stamp"
             :style="{
-              left: Math.random() * 60 + 20 + '%',
-              bottom: Math.random() * 40 + 20 + '%',
+              left: `${stamp.leftPercent}%`,
+              bottom: `${stamp.bottomPercent}%`,
+              '--stamp-animation-duration': `${stampAnimationDurationMs}ms`,
             }"
           >
             <img :src="resolveStampPath(stamp.stampPath)" alt="stamp" />

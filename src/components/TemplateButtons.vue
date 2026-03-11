@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, onMounted } from "vue";
+import { Icon } from "@iconify/vue";
 
 // 定型文ボタン群コンポーネント（ローカルストレージ管理）
 defineProps<{
@@ -84,7 +85,7 @@ function closeModal() {
         </button>
       </div>
       <button type="button" class="beaver-template-manage" @click="openModal">
-        ⚙️ 定型文を管理
+        <Icon icon="mdi:cog" style="vertical-align: -0.125em;" /> 定型文を管理
       </button>
     </div>
 

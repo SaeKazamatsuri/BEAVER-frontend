@@ -15,6 +15,7 @@ const props = defineProps<{
   cooldownRemaining: number;
   cooldownDuration: number;
   resolveStampPath: (path: string | null) => string;
+  showStampAnimations: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -22,6 +23,7 @@ const emit = defineEmits<{
   (e: "send-template", text: string): void;
   (e: "send-question"): void;
   (e: "send-stamp", stampName: string): void;
+  (e: "toggle-stamp-animations"): void;
 }>();
 
 const msg = ref("");
@@ -67,7 +69,9 @@ defineExpose({ msgInput });
         :cooldown-duration="cooldownDuration"
         :disabled="submitPending"
         :resolve-stamp-path="resolveStampPath"
+        :show-stamp-animations="showStampAnimations"
         @send="(stampName) => emit('send-stamp', stampName)"
+        @toggle-animations="emit('toggle-stamp-animations')"
       />
     </div>
 
