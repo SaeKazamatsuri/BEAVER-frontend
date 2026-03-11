@@ -14,6 +14,7 @@ import {
   fetchBootstrap,
   postComment,
   resolveApiUrl,
+  toggleReaction,
 } from "./lib/api";
 import type {
   BootstrapResponse,
@@ -26,16 +27,16 @@ import type {
 } from "./lib/types";
 import { isWsEnvelope } from "./lib/types";
 
-// 定型文一覧（即時送信）
-const TEMPLATE_OPTIONS: string[] = [
-  "こんにちは",
-  "わかりました",
-  "スライドを一つ戻してください",
-  "作業時間を延長して欲しいです",
-  "ゆっくりお願いします",
-  "もう一度説明をお願いします",
-  "ここをもう少し詳しく教えてください",
-];
+// コンポーネントのインポート
+import CommentInput from "./components/CommentInput.vue";
+import IdentityScreen from "./components/IdentityScreen.vue";
+import LoadingScreen from "./components/LoadingScreen.vue";
+import MemberList from "./components/MemberList.vue";
+import MessageList from "./components/MessageList.vue";
+import MobileTopBar from "./components/MobileTopBar.vue";
+import StampPanel from "./components/StampPanel.vue";
+
+// Template logic moved to TemplateButtons.vue directly
 
 const STORAGE_KEYS = {
   username: "beaver.frontend.username",
@@ -50,9 +51,6 @@ const participants = ref<ParticipantItem[]>([]);
 const latestQuestion = ref<QuestionItem | null>(null);
 const reactionTypes = ref<ReactionType[]>([]);
 
-const msg = ref("");
-const nameInput = ref("");
-const realNameInput = ref("");
 const username = ref("");
 const realName = ref("");
 const sessionName = ref("default");
@@ -64,8 +62,8 @@ const submitPending = ref(false);
 const cooldownActive = ref(false);
 const cooldownRemaining = ref(0);
 
-const listWrapper = ref<HTMLElement | null>(null);
-const msgInput = ref<HTMLTextAreaElement | null>(null);
+// コンポーネントref（スクロール操作に使用）
+const messageListRef = ref<InstanceType<typeof MessageList> | null>(null);
 
 let cooldownIntervalId: number | null = null;
 let reconnectTimeoutId: number | null = null;
@@ -78,6 +76,9 @@ const cooldownDuration = 5;
 const hasBootstrapped = computed<boolean>(
   () => serverSessionId.value.length > 0,
 );
+
+// 受信済みメッセージのIDを管理し、重複処理を防ぐ
+const seenMessageIds = new Set<number>();
 
 // === セッション読み取り ===
 
@@ -106,8 +107,6 @@ function syncStoredIdentity(currentServerSessionId: string): void {
   ) {
     username.value = storedName;
     realName.value = storedRealName;
-    nameInput.value = storedName;
-    realNameInput.value = storedRealName;
     ready.value = true;
     return;
   }
@@ -238,7 +237,17 @@ async function loadBootstrap(): Promise<void> {
       await fetchBootstrap(readSessionQuery());
     serverSessionId.value = response.serverSessionId;
     sessionName.value = response.session;
-    messages.value = [...response.messages];
+
+    // スタンプは履歴に残さないためフィルタリング
+    const filteredMessages = response.messages.filter(
+      (m) => m.stampPath === null,
+    );
+    messages.value = [...filteredMessages];
+
+    // 処理済みIDを記録
+    seenMessageIds.clear();
+    filteredMessages.forEach((m) => seenMessageIds.add(m.id));
+
     stamps.value = [...response.stamps];
     participants.value = [...response.participants];
     reactionTypes.value = [...response.reactionTypes];
@@ -269,15 +278,33 @@ function resolveStampPath(path: string | null): string {
 }
 
 function appendMessage(message: CommentItem): void {
-  if (messages.value.some((m) => m.id === message.id)) return;
+  if (seenMessageIds.has(message.id)) return;
+  seenMessageIds.add(message.id);
+
+  if (message.stampPath !== null) {
+    // スタンプの場合は履歴には追加せずアニメーションとして表示する
+    showStampAnimation(message);
+    return;
+  }
+
   messages.value = [...messages.value, message];
   void scrollToBottom();
 }
 
+const activeStamps = ref<(CommentItem & { key: string })[]>([]);
+
+function showStampAnimation(message: CommentItem) {
+  const key = `${message.id}-${Date.now()}`;
+  activeStamps.value.push({ ...message, key });
+  setTimeout(() => {
+    activeStamps.value = activeStamps.value.filter((s) => s.key !== key);
+  }, 4000); // 4秒後に消える
+}
+
 async function scrollToBottom(): Promise<void> {
   await nextTick();
-  const el = listWrapper.value;
-  if (el !== null) el.scrollTop = el.scrollHeight;
+  const el = messageListRef.value?.listWrapper;
+  if (el !== null && el !== undefined) el.scrollTop = el.scrollHeight;
 }
 
 // === 送信処理 ===
@@ -293,8 +320,7 @@ async function submitComment(
   }
 }
 
-async function sendComment(): Promise<void> {
-  const text = msg.value.trim();
+async function sendComment(text: string): Promise<void> {
   if (!ready.value || text.length === 0 || submitPending.value) return;
 
   try {
@@ -306,13 +332,30 @@ async function sendComment(): Promise<void> {
       stamp: null,
     });
     appendMessage(created);
-    msg.value = "";
-    await nextTick();
-    msgInput.value?.focus();
   } catch (error) {
     window.alert(
       error instanceof Error ? error.message : "コメント送信に失敗しました。",
     );
+  }
+}
+
+// リアクションをトグル
+async function handleToggleReaction(
+  commentId: number,
+  reactionKey: string,
+): Promise<void> {
+  if (!ready.value) return;
+  try {
+    await toggleReaction({
+      session: sessionName.value,
+      commentId,
+      reactionKey,
+      name: username.value,
+      realName: realName.value,
+    });
+  } catch (err) {
+    console.error("Failed to toggle reaction:", err);
+    window.alert("リアクションに失敗しました。");
   }
 }
 
@@ -367,13 +410,6 @@ function startCooldown(): void {
   }, tickMs);
 }
 
-const overlayHeightPercent = computed<number>(() => {
-  return Math.max(
-    0,
-    Math.min(100, (cooldownRemaining.value / cooldownDuration) * 100),
-  );
-});
-
 async function sendStamp(stampName: string): Promise<void> {
   if (!ready.value || cooldownActive.value || submitPending.value) return;
   try {
@@ -393,15 +429,9 @@ async function sendStamp(stampName: string): Promise<void> {
   }
 }
 
-// === 名前入力 ===
+// === 名前入力（IdentityScreen から受け取る）===
 
-function saveName(): void {
-  const displayName = nameInput.value.trim();
-  const actualName = realNameInput.value.trim();
-  if (displayName.length === 0 || actualName.length === 0) {
-    window.alert("ニックネームと本名を入力してください。");
-    return;
-  }
+function handleSaveName(displayName: string, actualName: string): void {
   username.value = displayName;
   realName.value = actualName;
   ready.value = true;
@@ -429,208 +459,99 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="beaver-root">
-    <!-- ロード中 -->
-    <div
+    <!-- ロード中 / エラー画面 -->
+    <LoadingScreen
       v-if="bootstrapPending && !hasBootstrapped"
-      class="beaver-loading-screen"
-    >
-      <div class="beaver-loading-card">
-        <img :src="logoUrl" alt="BEAVER Logo" class="beaver-screen-logo" />
-        <p>コメント画面を読み込んでいます...</p>
-      </div>
-    </div>
-
-    <!-- エラー画面 -->
-    <div
+      :logo-url="logoUrl"
+      :load-error="''"
+      @retry="loadBootstrap"
+    />
+    <LoadingScreen
       v-else-if="loadError.length > 0 && !hasBootstrapped"
-      class="beaver-loading-screen"
-    >
-      <div class="beaver-loading-card">
-        <img :src="logoUrl" alt="BEAVER Logo" class="beaver-screen-logo" />
-        <p class="beaver-error-text">{{ loadError }}</p>
-        <button type="button" class="beaver-retry-btn" @click="loadBootstrap">
-          再読み込み
-        </button>
-      </div>
-    </div>
+      :logo-url="logoUrl"
+      :load-error="loadError"
+      @retry="loadBootstrap"
+    />
 
     <!-- 名前入力画面 -->
-    <div v-else-if="!ready" class="beaver-identity-screen">
-      <div class="beaver-identity-card">
-        <img :src="logoUrl" alt="BEAVER Logo" class="beaver-screen-logo" />
-        <h2 class="beaver-screen-title">名前を入力してください</h2>
-        <input
-          v-model.trim="nameInput"
-          type="text"
-          placeholder="ニックネーム（表示用）"
-          class="beaver-screen-input"
-          @keyup.enter="saveName"
-        />
-        <input
-          v-model.trim="realNameInput"
-          type="text"
-          placeholder="本名（記録用）"
-          class="beaver-screen-input"
-          @keyup.enter="saveName"
-        />
-        <button type="button" class="beaver-screen-submit" @click="saveName">
-          OK
-        </button>
-      </div>
-    </div>
+    <IdentityScreen
+      v-else-if="!ready"
+      :logo-url="logoUrl"
+      @save="handleSaveName"
+    />
 
-    <!-- メイン画面（2カラム） -->
+    <!-- メイン画面 -->
     <div v-else class="beaver-app">
-      <!-- ── 左ペイン: メッセージ一覧 ── -->
+      <!--
+        スマホ用: 上部メンバートグルバー
+        PC では非表示（CSS で制御）
+      -->
+      <MobileTopBar class="mobile-only" :participants="participants" />
+
+      <!-- 左ペイン: スタンプ -->
+      <aside class="beaver-stamp-sidebar">
+        <p class="beaver-stamp-title">スタンプ</p>
+        <StampPanel
+          :stamps="stamps"
+          :cooldown-active="cooldownActive"
+          :cooldown-remaining="cooldownRemaining"
+          :cooldown-duration="cooldownDuration"
+          :disabled="submitPending"
+          :resolve-stamp-path="resolveStampPath"
+          @send="sendStamp"
+        />
+      </aside>
+
+      <!-- 中ペイン: メッセージ一覧 + 入力エリア -->
       <main class="beaver-main">
-        <!-- エラー表示 -->
-        <div v-if="loadError.length > 0" class="beaver-inline-error">
-          {{ loadError }}
-        </div>
-
         <!-- メッセージ一覧 -->
-        <div ref="listWrapper" class="comment-list-wrapper">
-          <ul v-if="messages.length > 0" class="message-list">
-            <li
-              v-for="message in messages"
-              :key="message.id"
-              class="message-card"
-            >
-              <div class="message-header">
-                <strong class="message-name">{{ message.name }}</strong>
-                <span class="message-time">{{ message.time }}</span>
-              </div>
-              <!-- スタンプ -->
-              <div v-if="message.stampPath !== null" class="message-stamp">
-                <img
-                  :src="resolveStampPath(message.stampPath)"
-                  :alt="message.stamp ?? 'stamp'"
-                  class="message-stamp-image"
-                />
-              </div>
-              <!-- テキスト -->
-              <p v-else class="message-text">{{ message.text }}</p>
-            </li>
-          </ul>
-          <div v-else class="beaver-empty-state">
-            まだコメントはありません。
-          </div>
-        </div>
+        <MessageList
+          ref="messageListRef"
+          :messages="messages"
+          :load-error="loadError"
+          :reaction-types="reactionTypes"
+          :resolve-stamp-path="resolveStampPath"
+          @toggle-reaction="handleToggleReaction"
+        />
 
-        <!-- ── 送信エリア（左下固定） ── -->
-        <div class="beaver-bottom-area">
-          <!-- AI質問ショートカット（最新1件） -->
-          <div v-if="latestQuestion !== null" class="beaver-question-bar">
-            <span class="beaver-question-badge">💡 AI質問</span>
-            <button
-              type="button"
-              class="beaver-question-btn"
-              :disabled="submitPending"
-              @click="sendQuestion"
-            >
-              {{ latestQuestion.text }}
-            </button>
-          </div>
-
-          <!-- テキスト入力＋送信 -->
-          <form class="beaver-input-row" @submit.prevent="sendComment">
-            <textarea
-              ref="msgInput"
-              v-model.trim="msg"
-              class="beaver-textarea"
-              placeholder="コメントを入力... (Ctrl+Enter で送信)"
-              rows="2"
-              @keydown.ctrl.enter.prevent="sendComment"
-            />
-            <button
-              type="submit"
-              class="beaver-send-btn"
-              :disabled="submitPending || msg.length === 0"
-            >
-              送信
-            </button>
-          </form>
-        </div>
+        <!-- コメント入力エリア（定型文と質問が上、入力欄が下） -->
+        <CommentInput
+          :latest-question="latestQuestion"
+          :submit-pending="submitPending"
+          @send-comment="sendComment"
+          @send-template="sendTemplate"
+          @send-question="sendQuestion"
+        />
       </main>
 
-      <!-- ── 右ペイン: サイドバー ── -->
-      <aside class="beaver-sidebar">
-        <!-- ロゴ -->
+      <!--
+        右サイドバー: メンバーリスト
+        PC のみ表示（CSS で制御）
+      -->
+      <aside class="beaver-sidebar pc-only">
         <div class="beaver-sidebar-header">
           <img :src="logoUrl" alt="BEAVER" class="beaver-sidebar-logo" />
         </div>
-
-        <!-- メンバー一覧 -->
-        <section class="beaver-sidebar-section">
-          <h3 class="beaver-sidebar-title">👥 メンバー</h3>
-          <ul class="beaver-member-list">
-            <li
-              v-for="p in participants"
-              :key="p.name"
-              class="beaver-member-item"
-            >
-              <span class="beaver-member-avatar">{{
-                p.name.charAt(0).toUpperCase()
-              }}</span>
-              <span class="beaver-member-name">{{ p.name }}</span>
-              <span v-if="p.connectionCount > 1" class="beaver-member-count"
-                >×{{ p.connectionCount }}</span
-              >
-            </li>
-            <li v-if="participants.length === 0" class="beaver-member-empty">
-              接続中のメンバーなし
-            </li>
-          </ul>
-        </section>
-
-        <!-- 定型文（即時送信ボタン群） -->
-        <section class="beaver-sidebar-section">
-          <h3 class="beaver-sidebar-title">📝 定型文</h3>
-          <div class="beaver-template-grid">
-            <button
-              v-for="tmpl in TEMPLATE_OPTIONS"
-              :key="tmpl"
-              type="button"
-              class="beaver-template-btn"
-              :disabled="submitPending"
-              @click="sendTemplate(tmpl)"
-            >
-              {{ tmpl }}
-            </button>
-          </div>
-        </section>
-
-        <!-- スタンプ（常時表示） -->
-        <section class="beaver-sidebar-section">
-          <h3 class="beaver-sidebar-title">🎨 スタンプ</h3>
-          <div class="beaver-stamp-area">
-            <button
-              v-for="stamp in stamps"
-              :key="stamp.name"
-              type="button"
-              class="beaver-stamp"
-              :disabled="cooldownActive || submitPending"
-              :title="stamp.name"
-              @click="sendStamp(stamp.name)"
-            >
-              <img
-                :src="resolveStampPath(stamp.path)"
-                :alt="stamp.name"
-                class="beaver-stamp-image"
-              />
-            </button>
-
-            <!-- クールダウンオーバーレイ -->
-            <div v-show="cooldownActive" class="beaver-stamp-overlay">
-              <div
-                class="beaver-stamp-overlay-fill"
-                :style="{ height: `${overlayHeightPercent}%` }"
-              />
-              <span>{{ Math.ceil(cooldownRemaining) }}</span>
-            </div>
-          </div>
-        </section>
+        <MemberList :participants="participants" />
       </aside>
+
+      <!-- スタンプアニメーション用オーバーレイ -->
+      <div class="stamp-animation-layer">
+        <transition-group name="stamp-pop">
+          <div
+            v-for="stamp in activeStamps"
+            :key="stamp.key"
+            class="animated-stamp"
+            :style="{
+              left: Math.random() * 60 + 20 + '%',
+              bottom: Math.random() * 40 + 20 + '%',
+            }"
+          >
+            <img :src="resolveStampPath(stamp.stampPath)" alt="stamp" />
+            <span class="animated-stamp-sender">{{ stamp.name }}</span>
+          </div>
+        </transition-group>
+      </div>
     </div>
   </div>
 </template>

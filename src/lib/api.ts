@@ -5,9 +5,13 @@ import type {
 } from "./types";
 import { isBootstrapResponse, isCommentItem, isErrorResponse } from "./types";
 
-// デフォルト API エンドポイント（本番サーバー）
-const DEFAULT_API_BASE_URL = "https://api.beaver.works";
-const DEFAULT_WS_BASE_URL = "wss://api.beaver.works/ws";
+// 本番: 絶対URL、開発: 空文字（Viteプロキシ経由の相対パスを使用）
+const DEFAULT_API_BASE_URL = import.meta.env.DEV
+  ? ""
+  : "https://api.beaver.works";
+const DEFAULT_WS_BASE_URL = import.meta.env.DEV
+  ? `ws://${window.location.host}/ws`
+  : "wss://api.beaver.works/ws";
 
 function trimTrailingSlash(value: string): string {
   return value.replace(/\/+$/, "");
@@ -99,4 +103,27 @@ export async function postComment(
   }
 
   return data;
+}
+
+// リアクショントグル API
+export async function toggleReaction(payload: {
+  session: string;
+  commentId: number;
+  reactionKey: string;
+  name: string;
+  realName: string;
+}): Promise<unknown> {
+  const response = await fetch(buildApiUrl("/api/comment-reactions/toggle"), {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(payload),
+  });
+
+  if (!response.ok) {
+    throw new Error(await parseErrorMessage(response));
+  }
+
+  return response.json();
 }

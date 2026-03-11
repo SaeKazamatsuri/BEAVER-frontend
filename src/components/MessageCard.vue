@@ -1,0 +1,64 @@
+<script setup lang="ts">
+import type { CommentItem, ReactionType } from "../lib/types";
+
+// メッセージカード（1件）コンポーネント
+const props = defineProps<{
+  message: CommentItem;
+  reactionTypes: ReactionType[];
+  resolveStampPath: (path: string | null) => string;
+}>();
+
+const emit = defineEmits<{
+  (e: "toggle-reaction", reactionKey: string): void;
+}>();
+
+// 現在のユーザーがリアクション済みかどうかを判定するためのcomputed
+function getReactionCount(key: string) {
+  const r = props.message.reactions.find((r) => r.reactionKey === key);
+  return r ? r.count : 0;
+}
+
+function isReactedByMe(key: string) {
+  const r = props.message.reactions.find((r) => r.reactionKey === key);
+  return r ? r.reactedByCurrentUser : false;
+}
+</script>
+
+<template>
+  <li class="message-card">
+    <div class="message-header">
+      <strong class="message-name">{{ props.message.name }}</strong>
+      <span class="message-time">{{ props.message.time }}</span>
+    </div>
+
+    <!-- スタンプ -->
+    <div v-if="props.message.stampPath !== null" class="message-stamp">
+      <img
+        :src="resolveStampPath(props.message.stampPath)"
+        :alt="props.message.stamp ?? 'stamp'"
+        class="message-stamp-image"
+      />
+    </div>
+
+    <!-- テキスト -->
+    <p v-else class="message-text">{{ props.message.text }}</p>
+
+    <!-- リアクション一覧 -->
+    <div class="message-reactions">
+      <button
+        v-for="rt in props.reactionTypes"
+        :key="rt.key"
+        type="button"
+        class="reaction-button"
+        :class="{ active: isReactedByMe(rt.key) }"
+        @click="emit('toggle-reaction', rt.key)"
+        :title="rt.label"
+      >
+        <span class="reaction-emoji">{{ rt.emoji }}</span>
+        <span v-if="getReactionCount(rt.key) > 0" class="reaction-count">
+          {{ getReactionCount(rt.key) }}
+        </span>
+      </button>
+    </div>
+  </li>
+</template>
