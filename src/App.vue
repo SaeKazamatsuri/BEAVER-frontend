@@ -54,7 +54,7 @@ const reactionTypes = ref<ReactionType[]>([]);
 
 const username = ref("");
 const realName = ref("");
-const sessionName = ref("default");
+const sessionName = ref(readSessionQuery() || "default");
 const serverSessionId = ref("");
 const ready = ref(false);
 const bootstrapPending = ref(true);
@@ -71,6 +71,10 @@ let reconnectTimeoutId: number | null = null;
 let socket: WebSocket | null = null;
 let destroyed = false;
 let reconnectAttempts = 0;
+let pendingBootstrapRequests = 0;
+let latestBootstrapRequestId = 0;
+let bootstrapRequestSequence = 0;
+let hasConfirmedPresence = false;
 
 const cooldownDuration = 3;
 const stampAnimationDurationMs = 6000;
@@ -113,35 +117,43 @@ function clearStoredIdentity(): void {
   localStorage.removeItem(STORAGE_KEYS.serverSessionId);
 }
 
-function syncStoredIdentity(currentServerSessionId: string): void {
-  const storedName = localStorage.getItem(STORAGE_KEYS.username);
-  const storedRealName = localStorage.getItem(STORAGE_KEYS.realName);
-  const storedSessionId = localStorage.getItem(STORAGE_KEYS.serverSessionId);
+function restoreStoredIdentity(): void {
+  const storedName = localStorage.getItem(STORAGE_KEYS.username)?.trim() ?? "";
+  const storedRealName =
+    localStorage.getItem(STORAGE_KEYS.realName)?.trim() ?? "";
 
-  if (
-    storedName !== null &&
-    storedRealName !== null &&
-    storedSessionId === currentServerSessionId
-  ) {
-    username.value = storedName;
-    realName.value = storedRealName;
-    ready.value = true;
+  if (storedName.length === 0 || storedRealName.length === 0) {
+    clearStoredIdentity();
+    username.value = "";
+    realName.value = "";
+    ready.value = false;
     return;
   }
 
-  clearStoredIdentity();
-  username.value = "";
-  realName.value = "";
-  ready.value = false;
+  username.value = storedName;
+  realName.value = storedRealName;
+  ready.value = true;
 }
 
 function persistIdentity(): void {
   localStorage.setItem(STORAGE_KEYS.username, username.value);
   localStorage.setItem(STORAGE_KEYS.realName, realName.value);
+}
+
+function persistServerSessionId(): void {
   localStorage.setItem(STORAGE_KEYS.serverSessionId, serverSessionId.value);
 }
 
+function invalidateBootstrapResponses(): void {
+  bootstrapRequestSequence += 1;
+  latestBootstrapRequestId = bootstrapRequestSequence;
+}
+
 // === WebSocket ===
+
+interface ConnectWebSocketOptions {
+  refreshBootstrapOnOpen: boolean;
+}
 
 function clearReconnectTimer(): void {
   if (reconnectTimeoutId !== null) {
@@ -152,6 +164,7 @@ function clearReconnectTimer(): void {
 
 function disconnectWebSocket(): void {
   clearReconnectTimer();
+  hasConfirmedPresence = false;
   if (socket === null) return;
   socket.onclose = null;
   socket.onmessage = null;
@@ -166,18 +179,21 @@ function disconnectWebSocket(): void {
 }
 
 function scheduleReconnect(): void {
-  if (destroyed || reconnectTimeoutId !== null || bootstrapPending.value)
-    return;
+  if (destroyed || !ready.value || reconnectTimeoutId !== null) return;
   reconnectAttempts += 1;
   const delayMs = Math.min(5000, reconnectAttempts * 1000);
   reconnectTimeoutId = window.setTimeout(() => {
     reconnectTimeoutId = null;
-    void loadBootstrap();
+    connectWebSocket({ refreshBootstrapOnOpen: true });
   }, delayMs);
 }
 
-function connectWebSocket(): void {
+function connectWebSocket(
+  options: ConnectWebSocketOptions = { refreshBootstrapOnOpen: false },
+): void {
+  if (destroyed || !ready.value) return;
   disconnectWebSocket();
+  hasConfirmedPresence = false;
   const ws = new WebSocket(
     buildWsUrl(
       sessionName.value,
@@ -187,19 +203,27 @@ function connectWebSocket(): void {
   );
 
   ws.onopen = () => {
+    if (socket !== ws) return;
     reconnectAttempts = 0;
+    if (options.refreshBootstrapOnOpen) {
+      void loadBootstrap();
+    }
   };
 
   ws.onerror = () => {
+    if (socket !== ws) return;
     ws.close();
   };
 
   ws.onclose = () => {
+    if (socket !== ws) return;
     socket = null;
+    hasConfirmedPresence = false;
     scheduleReconnect();
   };
 
   ws.onmessage = (event: MessageEvent<string>) => {
+    if (socket !== ws) return;
     let parsed: unknown;
     try {
       parsed = JSON.parse(event.data) as unknown;
@@ -211,32 +235,20 @@ function connectWebSocket(): void {
 
     // comment.created
     if (parsed.type === "comment.created") {
-      if (parsed.payload.session !== sessionName.value) return;
       appendMessage(parsed.payload);
     }
     // question.created: 最新質問を上書き
     else if (parsed.type === "question.created") {
-      if (parsed.payload.session !== sessionName.value) return;
-      latestQuestion.value = parsed.payload;
+      updateLatestQuestion(parsed.payload);
     }
     // presence.updated: 参加者リスト更新
     else if (parsed.type === "presence.updated") {
-      if (parsed.payload.session !== sessionName.value) return;
+      hasConfirmedPresence = true;
       participants.value = [...parsed.payload.participants];
     }
     // comment.reactions.updated: リアクション更新
     else if (parsed.type === "comment.reactions.updated") {
-      if (parsed.payload.session !== sessionName.value) return;
-      const idx = messages.value.findIndex(
-        (m) => m.id === parsed.payload.commentId,
-      );
-      if (idx !== -1) {
-        messages.value = messages.value.map((m) =>
-          m.id === parsed.payload.commentId
-            ? { ...m, reactions: parsed.payload.reactions }
-            : m,
-        );
-      }
+      updateCommentReactions(parsed.payload.commentId, parsed.payload.reactions);
     }
   };
 
@@ -245,47 +257,129 @@ function connectWebSocket(): void {
 
 // === Bootstrap ===
 
+function shouldApplyBootstrapParticipants(): boolean {
+  return socket === null || !hasConfirmedPresence;
+}
+
+function compareMessages(left: CommentItem, right: CommentItem): number {
+  if (left.id < right.id) return -1;
+  if (left.id > right.id) return 1;
+  return left.createdAt.localeCompare(right.createdAt);
+}
+
+function mergeBootstrapMessages(incomingMessages: CommentItem[]): void {
+  const mergedById = new Map<number, CommentItem>();
+
+  messages.value.forEach((message) => {
+    mergedById.set(message.id, message);
+  });
+  incomingMessages
+    .filter((message) => message.stampPath === null)
+    .forEach((message) => {
+      mergedById.set(message.id, message);
+    });
+
+  const mergedMessages = Array.from(mergedById.values()).sort(compareMessages);
+  mergedMessages.forEach((message) => seenMessageIds.add(message.id));
+  messages.value = mergedMessages;
+}
+
+function updateCommentReactions(
+  commentId: number,
+  reactions: CommentItem["reactions"],
+): void {
+  const existingMessage = messages.value.find((message) => message.id === commentId);
+  if (existingMessage === undefined) return;
+
+  messages.value = messages.value.map((message) =>
+    message.id === commentId
+      ? { ...message, reactions: [...reactions] }
+      : message,
+  );
+}
+
+function isNewerQuestion(candidate: QuestionItem, current: QuestionItem): boolean {
+  if (candidate.id !== current.id) {
+    return candidate.id > current.id;
+  }
+
+  return candidate.createdAt.localeCompare(current.createdAt) > 0;
+}
+
+function findLatestQuestion(questions: QuestionItem[]): QuestionItem | null {
+  let newestQuestion: QuestionItem | null = null;
+
+  questions.forEach((question) => {
+    if (
+      newestQuestion === null ||
+      isNewerQuestion(question, newestQuestion)
+    ) {
+      newestQuestion = question;
+    }
+  });
+
+  return newestQuestion;
+}
+
+function updateLatestQuestion(question: QuestionItem): void {
+  if (
+    latestQuestion.value === null ||
+    isNewerQuestion(question, latestQuestion.value)
+  ) {
+    latestQuestion.value = question;
+  }
+}
+
+function applyBootstrapResponse(response: BootstrapResponse): void {
+  serverSessionId.value = response.serverSessionId;
+  persistServerSessionId();
+  sessionName.value = response.session;
+
+  mergeBootstrapMessages(response.messages);
+  stamps.value = [...response.stamps];
+  reactionTypes.value = [...response.reactionTypes];
+
+  if (shouldApplyBootstrapParticipants()) {
+    participants.value = [...response.participants];
+  }
+
+  const bootstrapLatestQuestion = findLatestQuestion(response.questions);
+  if (bootstrapLatestQuestion !== null) {
+    updateLatestQuestion(bootstrapLatestQuestion);
+  }
+
+  void scrollToBottom();
+}
+
 async function loadBootstrap(): Promise<void> {
+  bootstrapRequestSequence += 1;
+  const requestId = bootstrapRequestSequence;
+  latestBootstrapRequestId = requestId;
+  pendingBootstrapRequests += 1;
   bootstrapPending.value = true;
-  loadError.value = "";
-  disconnectWebSocket();
+  if (!hasBootstrapped.value) {
+    loadError.value = "";
+  }
 
   try {
-    const response: BootstrapResponse =
-      await fetchBootstrap(readSessionQuery());
-    serverSessionId.value = response.serverSessionId;
-    sessionName.value = response.session;
-
-    // スタンプは履歴に残さないためフィルタリング
-    const filteredMessages = response.messages.filter(
-      (m) => m.stampPath === null,
+    const response: BootstrapResponse = await fetchBootstrap(
+      sessionName.value,
+      ready.value ? username.value : undefined,
+      ready.value ? realName.value : undefined,
     );
-    messages.value = [...filteredMessages];
-
-    // 処理済みIDを記録
-    seenMessageIds.clear();
-    filteredMessages.forEach((m) => seenMessageIds.add(m.id));
-
-    stamps.value = [...response.stamps];
-    participants.value = [...response.participants];
-    reactionTypes.value = [...response.reactionTypes];
-
-    // 質問は最新1件のみ保持
-    const qs = response.questions;
-    latestQuestion.value = qs.length > 0 ? (qs[qs.length - 1] ?? null) : null;
-
-    syncStoredIdentity(response.serverSessionId);
-    reconnectAttempts = 0;
-    await nextTick();
-    void scrollToBottom();
-    connectWebSocket();
+    if (requestId !== latestBootstrapRequestId) return;
+    applyBootstrapResponse(response);
+    loadError.value = "";
   } catch (error) {
-    loadError.value =
-      error instanceof Error
-        ? error.message
-        : "初期データの取得に失敗しました。";
+    if (requestId === latestBootstrapRequestId) {
+      loadError.value =
+        error instanceof Error
+          ? error.message
+          : "初期データの取得に失敗しました。";
+    }
   } finally {
-    bootstrapPending.value = false;
+    pendingBootstrapRequests = Math.max(0, pendingBootstrapRequests - 1);
+    bootstrapPending.value = pendingBootstrapRequests > 0;
   }
 }
 
@@ -500,6 +594,8 @@ function handleSaveName(displayName: string, actualName: string): void {
   realName.value = actualName;
   ready.value = true;
   persistIdentity();
+  invalidateBootstrapResponses();
+  connectWebSocket({ refreshBootstrapOnOpen: true });
 }
 
 // === ライフサイクル ===
@@ -515,6 +611,10 @@ onMounted(() => {
   window.addEventListener("resize", syncAppViewportHeight);
   window.addEventListener("orientationchange", syncAppViewportHeight);
   window.visualViewport?.addEventListener("resize", syncAppViewportHeight);
+  restoreStoredIdentity();
+  if (ready.value) {
+    connectWebSocket();
+  }
   void loadBootstrap();
 });
 

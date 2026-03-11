@@ -855,13 +855,13 @@ button {
 }
 
 .beaver-stamp {
-  width: 60px;
-  height: 60px;
-  flex: 0 0 auto;
+  width: 100%; /* 親要素の幅に合わせて可変 */
+  height: auto; /* widthとaspect-ratioで高さを決めるためauto */
+  flex: 0 1 auto; /* 画面が小さい場合に縮小を許可 */
   min-height: 0;
   aspect-ratio: 1 / 1;
-  max-width: 112px;
-  max-height: 112px;
+  max-width: 100px; /* 大きくなりすぎるのを防ぐ */
+  max-height: 100px;
   border: 2px solid #b0cce0;
   border-radius: 12px;
   background: #fff;
