@@ -1,5 +1,14 @@
 // --- コメント関連 ---
 
+export type CommentSource =
+  | "textbox"
+  | "template"
+  | "ai_question"
+  | "stamp"
+  | "legacy_unknown";
+
+export type CommentSubmitSource = Exclude<CommentSource, "legacy_unknown">;
+
 export interface CommentItem {
   id: number;
   session: string;
@@ -9,6 +18,7 @@ export interface CommentItem {
   time: string;
   stamp: string | null;
   stampPath: string | null;
+  source: CommentSource;
   createdAt: string;
   reactions: ReactionSummary[];
 }
@@ -71,7 +81,42 @@ export interface CreateCommentPayload {
   realName: string;
   text: string;
   stamp: string | null;
+  source: CommentSubmitSource;
 }
+
+interface UserActionLogBasePayload {
+  session: string;
+  name: string;
+  realName: string;
+}
+
+export type UserActionLogPayload =
+  | (UserActionLogBasePayload & {
+      eventType: "template_snapshot";
+      templates: string[];
+    })
+  | (UserActionLogBasePayload & {
+      eventType: "template_registered" | "template_deleted";
+      templateText: string;
+    })
+  | (UserActionLogBasePayload & {
+      eventType: "stamp_visibility_initialized" | "stamp_visibility_toggled";
+      stampAnimationsEnabled: boolean;
+    });
+
+export type UserActionLogEventPayload =
+  | {
+      eventType: "template_snapshot";
+      templates: string[];
+    }
+  | {
+      eventType: "template_registered" | "template_deleted";
+      templateText: string;
+    }
+  | {
+      eventType: "stamp_visibility_initialized" | "stamp_visibility_toggled";
+      stampAnimationsEnabled: boolean;
+    };
 
 // --- WebSocket エンベロープ ---
 
@@ -107,6 +152,16 @@ function isNullableString(value: unknown): value is string | null {
   return value === null || typeof value === "string";
 }
 
+function isCommentSource(value: unknown): value is CommentSource {
+  return (
+    value === "textbox" ||
+    value === "template" ||
+    value === "ai_question" ||
+    value === "stamp" ||
+    value === "legacy_unknown"
+  );
+}
+
 export function isErrorResponse(value: unknown): value is ErrorResponse {
   return isRecord(value) && typeof value.error === "string";
 }
@@ -131,6 +186,7 @@ export function isCommentItem(value: unknown): value is CommentItem {
     typeof value.time === "string" &&
     isNullableString(value.stamp) &&
     isNullableString(value.stampPath) &&
+    isCommentSource(value.source) &&
     typeof value.createdAt === "string" &&
     // reactions は未定義（旧形式）・空配列・配列すべて許容
     (value.reactions === undefined ||

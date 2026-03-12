@@ -14,6 +14,7 @@ import {
   disconnectPresence,
   fetchBootstrap,
   postComment,
+  postUserActionLog,
   resolveApiUrl,
   toggleReaction,
 } from "./lib/api";
@@ -25,6 +26,7 @@ import type {
   QuestionItem,
   ReactionType,
   StampAsset,
+  UserActionLogEventPayload,
 } from "./lib/types";
 import { isWsEnvelope } from "./lib/types";
 import { Icon } from "@iconify/vue";
@@ -76,6 +78,7 @@ let pendingBootstrapRequests = 0;
 let latestBootstrapRequestId = 0;
 let bootstrapRequestSequence = 0;
 let hasConfirmedPresence = false;
+let hasLoggedStampVisibilityInitialization = false;
 let activePresenceConnectionId: string | null = null;
 let lastDisconnectConnectionId: string | null = null;
 
@@ -118,6 +121,7 @@ function clearStoredIdentity(): void {
   localStorage.removeItem(STORAGE_KEYS.username);
   localStorage.removeItem(STORAGE_KEYS.realName);
   localStorage.removeItem(STORAGE_KEYS.serverSessionId);
+  hasLoggedStampVisibilityInitialization = false;
 }
 
 function restoreStoredIdentity(): void {
@@ -136,6 +140,7 @@ function restoreStoredIdentity(): void {
   username.value = storedName;
   realName.value = storedRealName;
   ready.value = true;
+  hasLoggedStampVisibilityInitialization = false;
 }
 
 function persistIdentity(): void {
@@ -150,6 +155,31 @@ function persistServerSessionId(): void {
 function invalidateBootstrapResponses(): void {
   bootstrapRequestSequence += 1;
   latestBootstrapRequestId = bootstrapRequestSequence;
+}
+
+function trackUserAction(payload: UserActionLogEventPayload): void {
+  if (!ready.value) return;
+
+  const name = username.value.trim();
+  const actualName = realName.value.trim();
+  if (name.length === 0 || actualName.length === 0) return;
+
+  void postUserActionLog({
+    session: sessionName.value,
+    name,
+    realName: actualName,
+    ...payload,
+  }).catch(() => undefined);
+}
+
+function logStampVisibilityInitialization(): void {
+  if (hasLoggedStampVisibilityInitialization) return;
+
+  hasLoggedStampVisibilityInitialization = true;
+  trackUserAction({
+    eventType: "stamp_visibility_initialized",
+    stampAnimationsEnabled: showStampAnimations.value,
+  });
 }
 
 // === WebSocket ===
@@ -548,6 +578,7 @@ async function sendComment(text: string): Promise<void> {
       realName: realName.value,
       text,
       stamp: null,
+      source: "textbox",
     });
     appendMessage(created);
   } catch (error) {
@@ -587,6 +618,7 @@ async function sendTemplate(text: string): Promise<void> {
       realName: realName.value,
       text,
       stamp: null,
+      source: "template",
     });
     appendMessage(created);
   } catch (error) {
@@ -600,7 +632,50 @@ async function sendTemplate(text: string): Promise<void> {
 async function sendQuestion(): Promise<void> {
   if (!ready.value || submitPending.value || latestQuestion.value === null)
     return;
-  await sendTemplate(latestQuestion.value.text);
+  try {
+    const created = await submitComment({
+      session: sessionName.value,
+      name: username.value,
+      realName: realName.value,
+      text: latestQuestion.value.text,
+      stamp: null,
+      source: "ai_question",
+    });
+    appendMessage(created);
+  } catch (error) {
+    window.alert(
+      error instanceof Error ? error.message : "送信に失敗しました。",
+    );
+  }
+}
+
+function handleTemplateSnapshot(templates: string[]): void {
+  trackUserAction({
+    eventType: "template_snapshot",
+    templates: [...templates],
+  });
+}
+
+function handleTemplateRegistered(text: string): void {
+  trackUserAction({
+    eventType: "template_registered",
+    templateText: text,
+  });
+}
+
+function handleTemplateDeleted(text: string): void {
+  trackUserAction({
+    eventType: "template_deleted",
+    templateText: text,
+  });
+}
+
+function toggleStampAnimations(): void {
+  showStampAnimations.value = !showStampAnimations.value;
+  trackUserAction({
+    eventType: "stamp_visibility_toggled",
+    stampAnimationsEnabled: showStampAnimations.value,
+  });
 }
 
 // スタンプクールダウン
@@ -637,6 +712,7 @@ async function sendStamp(stampName: string): Promise<void> {
       realName: realName.value,
       text: "",
       stamp: stampName,
+      source: "stamp",
     });
     appendMessage(created);
     startCooldown();
@@ -653,9 +729,11 @@ function handleSaveName(displayName: string, actualName: string): void {
   username.value = displayName;
   realName.value = actualName;
   ready.value = true;
+  hasLoggedStampVisibilityInitialization = false;
   persistIdentity();
   invalidateBootstrapResponses();
   connectWebSocket({ refreshBootstrapOnOpen: true });
+  logStampVisibilityInitialization();
 }
 
 // === ライフサイクル ===
@@ -676,6 +754,7 @@ onMounted(() => {
   restoreStoredIdentity();
   if (ready.value) {
     connectWebSocket();
+    logStampVisibilityInitialization();
   }
   void loadBootstrap();
 });
@@ -740,7 +819,7 @@ onBeforeUnmount(() => {
           :resolve-stamp-path="resolveStampPath"
           :show-stamp-animations="showStampAnimations"
           @send="sendStamp"
-          @toggle-animations="showStampAnimations = !showStampAnimations"
+          @toggle-animations="toggleStampAnimations"
         />
       </aside>
 
@@ -770,7 +849,10 @@ onBeforeUnmount(() => {
           @send-template="sendTemplate"
           @send-question="sendQuestion"
           @send-stamp="sendStamp"
-          @toggle-stamp-animations="showStampAnimations = !showStampAnimations"
+          @toggle-stamp-animations="toggleStampAnimations"
+          @template-snapshot="handleTemplateSnapshot"
+          @template-registered="handleTemplateRegistered"
+          @template-deleted="handleTemplateDeleted"
         />
       </main>
 

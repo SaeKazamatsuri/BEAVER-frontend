@@ -24,6 +24,9 @@ const emit = defineEmits<{
   (e: "send-question"): void;
   (e: "send-stamp", stampName: string): void;
   (e: "toggle-stamp-animations"): void;
+  (e: "template-snapshot", templates: string[]): void;
+  (e: "template-registered", text: string): void;
+  (e: "template-deleted", text: string): void;
 }>();
 
 const APP_VIEWPORT_HEIGHT_CSS_VAR = "--app-viewport-height";
@@ -110,6 +113,9 @@ defineExpose({ msgInput });
       <TemplateButtons
         :disabled="submitPending"
         @send="(text) => emit('send-template', text)"
+        @snapshot="(templates) => emit('template-snapshot', templates)"
+        @registered="(text) => emit('template-registered', text)"
+        @deleted="(text) => emit('template-deleted', text)"
       />
     </div>
 

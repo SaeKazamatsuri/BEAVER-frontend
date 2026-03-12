@@ -9,6 +9,9 @@ defineProps<{
 
 const emit = defineEmits<{
   (e: "send", text: string): void;
+  (e: "snapshot", templates: string[]): void;
+  (e: "registered", text: string): void;
+  (e: "deleted", text: string): void;
 }>();
 
 const STORAGE_KEY = "beaver.frontend.templates";
@@ -19,13 +22,34 @@ const defaultTemplates = ["こんにちは", "ありがとうございました"
 const isModalOpen = ref(false);
 const newTemplateText = ref("");
 
+function normalizeTemplates(value: unknown): string[] | null {
+  if (!Array.isArray(value)) {
+    return null;
+  }
+
+  const normalized: string[] = [];
+  value.forEach((entry) => {
+    if (typeof entry !== "string") {
+      return;
+    }
+    const trimmed = entry.trim();
+    if (trimmed.length === 0) {
+      return;
+    }
+    normalized.push(trimmed);
+  });
+
+  return normalized.length === value.length ? normalized : null;
+}
+
 onMounted(() => {
   const stored = localStorage.getItem(STORAGE_KEY);
   if (stored) {
     try {
       const parsed: unknown = JSON.parse(stored);
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        templates.value = parsed as string[];
+      const normalizedTemplates = normalizeTemplates(parsed);
+      if (normalizedTemplates !== null && normalizedTemplates.length > 0) {
+        templates.value = normalizedTemplates;
       } else {
         templates.value = [...defaultTemplates];
       }
@@ -35,6 +59,8 @@ onMounted(() => {
   } else {
     templates.value = [...defaultTemplates];
   }
+
+  emit("snapshot", [...templates.value]);
 });
 
 function save() {
@@ -42,18 +68,23 @@ function save() {
 }
 
 function addTemplate() {
-  if (newTemplateText.value.trim().length > 0) {
-    templates.value.push(newTemplateText.value.trim());
-    save();
-    newTemplateText.value = "";
-  }
+  const trimmedText = newTemplateText.value.trim();
+  if (trimmedText.length === 0) return;
+
+  templates.value.push(trimmedText);
+  save();
+  emit("registered", trimmedText);
+  newTemplateText.value = "";
 }
 
 function removeTemplate(index: number) {
-  if (window.confirm(`「${templates.value[index]}」を削除しますか？`)) {
-    templates.value.splice(index, 1);
-    save();
-  }
+  const targetTemplate = templates.value[index];
+  if (targetTemplate === undefined) return;
+  if (!window.confirm(`「${targetTemplate}」を削除しますか？`)) return;
+
+  templates.value.splice(index, 1);
+  save();
+  emit("deleted", targetTemplate);
 }
 
 function openModal() {

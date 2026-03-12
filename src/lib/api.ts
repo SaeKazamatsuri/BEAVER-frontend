@@ -2,6 +2,7 @@ import type {
   BootstrapResponse,
   CommentItem,
   CreateCommentPayload,
+  UserActionLogPayload,
 } from "./types";
 import { isBootstrapResponse, isCommentItem, isErrorResponse } from "./types";
 
@@ -105,6 +106,22 @@ export async function postComment(
   }
 
   return data;
+}
+
+export async function postUserActionLog(
+  payload: UserActionLogPayload,
+): Promise<void> {
+  const response = await fetch(buildApiUrl("/api/user-action-logs"), {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(payload),
+  });
+
+  if (!response.ok) {
+    throw new Error(await parseErrorMessage(response));
+  }
 }
 
 // リアクショントグル API
