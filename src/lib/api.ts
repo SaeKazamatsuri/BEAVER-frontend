@@ -49,24 +49,30 @@ export function buildWsUrl(
   name?: string,
   realName?: string,
   connectionId?: string,
+  clientSessionId?: string,
 ): string {
   const url = new URL(WS_BASE_URL);
   url.searchParams.set("session", session);
   if (name) url.searchParams.set("name", name);
   if (realName) url.searchParams.set("realName", realName);
   if (connectionId) url.searchParams.set("connectionId", connectionId);
+  if (clientSessionId) url.searchParams.set("clientSessionId", clientSessionId);
   return url.toString();
 }
 
 // Bootstrap API: コメント・スタンプ・質問・参加者を一括取得
 export async function fetchBootstrap(
   rawSession: string,
+  clientSessionId: string,
   name?: string,
   realName?: string,
 ): Promise<BootstrapResponse> {
   const url = buildApiUrl("/api/bootstrap");
   if (rawSession.trim().length > 0) {
     url.searchParams.set("session", rawSession);
+  }
+  if (clientSessionId.trim().length > 0) {
+    url.searchParams.set("clientSessionId", clientSessionId);
   }
   if (name) url.searchParams.set("name", name);
   if (realName) url.searchParams.set("realName", realName);

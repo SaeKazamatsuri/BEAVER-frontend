@@ -88,16 +88,55 @@ interface UserActionLogBasePayload {
   session: string;
   name: string;
   realName: string;
+  clientSessionId: string;
+  occurredAt: string;
+  targetType?: "comment" | "question";
+  targetId?: number;
 }
 
 export type UserActionLogPayload =
+  | (UserActionLogBasePayload & {
+      eventType: "session_ready" | "template_modal_opened" | "comment_draft_started";
+    })
+  | (UserActionLogBasePayload & {
+      eventType: "page_visibility_changed" | "session_heartbeat";
+      visibilityState: "visible" | "hidden";
+    })
+  | (UserActionLogBasePayload & {
+      eventType: "template_selected" | "template_registered" | "template_deleted";
+      templateText: string;
+    })
   | (UserActionLogBasePayload & {
       eventType: "template_snapshot";
       templates: string[];
     })
   | (UserActionLogBasePayload & {
-      eventType: "template_registered" | "template_deleted";
-      templateText: string;
+      eventType: "question_presented" | "question_selected";
+      questionId: number;
+      targetType: "question";
+      targetId: number;
+    })
+  | (UserActionLogBasePayload & {
+      eventType: "comment_draft_abandoned";
+      draftDurationMs: number;
+      abandonReason?: "cleared" | "inactive" | "unmounted";
+    })
+  | (UserActionLogBasePayload & {
+      eventType: "comment_submit_context";
+      commentId: number;
+      source: CommentSubmitSource;
+      textLength: number;
+      draftDurationMs: number;
+      targetType: "comment";
+      targetId: number;
+    })
+  | (UserActionLogBasePayload & {
+      eventType: "read_checkpoint";
+      lastVisibleCommentId: number;
+      visibleCount: number;
+      unreadCount: number;
+      targetType: "comment";
+      targetId: number;
     })
   | (UserActionLogBasePayload & {
       eventType: "stamp_visibility_initialized" | "stamp_visibility_toggled";
@@ -106,12 +145,47 @@ export type UserActionLogPayload =
 
 export type UserActionLogEventPayload =
   | {
+      eventType: "session_ready" | "template_modal_opened" | "comment_draft_started";
+    }
+  | {
+      eventType: "page_visibility_changed" | "session_heartbeat";
+      visibilityState: "visible" | "hidden";
+    }
+  | {
+      eventType: "template_selected" | "template_registered" | "template_deleted";
+      templateText: string;
+    }
+  | {
       eventType: "template_snapshot";
       templates: string[];
     }
   | {
-      eventType: "template_registered" | "template_deleted";
-      templateText: string;
+      eventType: "question_presented" | "question_selected";
+      questionId: number;
+      targetType: "question";
+      targetId: number;
+    }
+  | {
+      eventType: "comment_draft_abandoned";
+      draftDurationMs: number;
+      abandonReason?: "cleared" | "inactive" | "unmounted";
+    }
+  | {
+      eventType: "comment_submit_context";
+      commentId: number;
+      source: CommentSubmitSource;
+      textLength: number;
+      draftDurationMs: number;
+      targetType: "comment";
+      targetId: number;
+    }
+  | {
+      eventType: "read_checkpoint";
+      lastVisibleCommentId: number;
+      visibleCount: number;
+      unreadCount: number;
+      targetType: "comment";
+      targetId: number;
     }
   | {
       eventType: "stamp_visibility_initialized" | "stamp_visibility_toggled";

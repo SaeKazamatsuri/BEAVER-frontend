@@ -25,7 +25,7 @@ function isReactedByMe(key: string) {
 </script>
 
 <template>
-  <li class="message-card">
+  <li class="message-card" :data-message-id="props.message.id">
     <div class="message-header">
       <strong class="message-name">{{ props.message.name }}</strong>
       <span class="message-time">{{ props.message.time }}</span>

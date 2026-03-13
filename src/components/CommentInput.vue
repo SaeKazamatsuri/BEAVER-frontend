@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted } from "vue";
+import { onMounted, onUnmounted, ref, watch } from "vue";
 import type { QuestionItem, StampAsset } from "../lib/types";
 import QuestionBar from "./QuestionBar.vue";
 import StampPanel from "./StampPanel.vue";
@@ -19,17 +19,28 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
-  (e: "send-comment", text: string): void;
+  (e: "send-comment", payload: { text: string; draftDurationMs: number }): void;
   (e: "send-template", text: string): void;
   (e: "send-question"): void;
   (e: "send-stamp", stampName: string): void;
   (e: "toggle-stamp-animations"): void;
+  (e: "draft-started"): void;
+  (
+    e: "draft-abandoned",
+    payload: {
+      draftDurationMs: number;
+      abandonReason: "cleared" | "inactive" | "unmounted";
+    },
+  ): void;
+  (e: "template-modal-opened"): void;
+  (e: "template-selected", text: string): void;
   (e: "template-snapshot", templates: string[]): void;
   (e: "template-registered", text: string): void;
   (e: "template-deleted", text: string): void;
 }>();
 
 const APP_VIEWPORT_HEIGHT_CSS_VAR = "--app-viewport-height";
+const DRAFT_INACTIVITY_MS = 30_000;
 
 const msg = ref("");
 const msgInput = ref<HTMLTextAreaElement | null>(null);
@@ -37,6 +48,8 @@ const inputRow = ref<HTMLFormElement | null>(null);
 
 // スマホ判定
 const isMobile = ref(false);
+let draftStartedAtMs: number | null = null;
+let draftInactivityTimeoutId: number | null = null;
 
 function checkMobile(): void {
   isMobile.value = window.innerWidth <= 768;
@@ -66,6 +79,10 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+  if (draftStartedAtMs !== null && msg.value.trim().length > 0) {
+    emitDraftAbandoned("unmounted");
+  }
+  clearDraftInactivityTimer();
   window.removeEventListener("resize", checkMobile);
 });
 
@@ -73,13 +90,72 @@ onUnmounted(() => {
 function handleSubmit(): void {
   const text = msg.value.trim();
   if (text.length === 0 || props.submitPending) return;
-  emit("send-comment", text);
+  const draftDurationMs =
+    draftStartedAtMs === null ? 0 : Math.max(0, Date.now() - draftStartedAtMs);
+  resetDraftTracking();
+  emit("send-comment", { text, draftDurationMs });
   msg.value = "";
   msgInput.value?.focus();
 }
 
 // 親から msgInput にフォーカスできるように公開
 defineExpose({ msgInput });
+
+watch(msg, (value, previousValue) => {
+  const trimmed = value.trim();
+  const previousTrimmed = previousValue.trim();
+
+  if (trimmed.length > 0) {
+    ensureDraftStarted();
+    scheduleDraftInactivityTimeout();
+    return;
+  }
+
+  clearDraftInactivityTimer();
+  if (draftStartedAtMs !== null && previousTrimmed.length > 0) {
+    emitDraftAbandoned("cleared");
+  }
+});
+
+function ensureDraftStarted(): void {
+  if (draftStartedAtMs !== null) return;
+
+  draftStartedAtMs = Date.now();
+  emit("draft-started");
+}
+
+function scheduleDraftInactivityTimeout(): void {
+  clearDraftInactivityTimer();
+  draftInactivityTimeoutId = window.setTimeout(() => {
+    if (draftStartedAtMs === null || msg.value.trim().length === 0) return;
+    emitDraftAbandoned("inactive");
+  }, DRAFT_INACTIVITY_MS);
+}
+
+function clearDraftInactivityTimer(): void {
+  if (draftInactivityTimeoutId === null) return;
+  window.clearTimeout(draftInactivityTimeoutId);
+  draftInactivityTimeoutId = null;
+}
+
+function emitDraftAbandoned(
+  abandonReason: "cleared" | "inactive" | "unmounted",
+): void {
+  if (draftStartedAtMs === null) return;
+
+  const draftDurationMs = Math.max(0, Date.now() - draftStartedAtMs);
+  clearDraftInactivityTimer();
+  draftStartedAtMs = null;
+  emit("draft-abandoned", {
+    draftDurationMs,
+    abandonReason,
+  });
+}
+
+function resetDraftTracking(): void {
+  clearDraftInactivityTimer();
+  draftStartedAtMs = null;
+}
 </script>
 
 <template>
@@ -113,6 +189,8 @@ defineExpose({ msgInput });
       <TemplateButtons
         :disabled="submitPending"
         @send="(text) => emit('send-template', text)"
+        @modal-opened="emit('template-modal-opened')"
+        @selected="(text) => emit('template-selected', text)"
         @snapshot="(templates) => emit('template-snapshot', templates)"
         @registered="(text) => emit('template-registered', text)"
         @deleted="(text) => emit('template-deleted', text)"

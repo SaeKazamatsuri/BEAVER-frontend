@@ -54,6 +54,7 @@ const stamps = ref<StampAsset[]>([]);
 const participants = ref<ParticipantItem[]>([]);
 const latestQuestion = ref<QuestionItem | null>(null);
 const reactionTypes = ref<ReactionType[]>([]);
+const clientSessionId = createClientSessionId();
 
 const username = ref("");
 const realName = ref("");
@@ -78,9 +79,16 @@ let pendingBootstrapRequests = 0;
 let latestBootstrapRequestId = 0;
 let bootstrapRequestSequence = 0;
 let hasConfirmedPresence = false;
+let hasLoggedSessionReady = false;
 let hasLoggedStampVisibilityInitialization = false;
 let activePresenceConnectionId: string | null = null;
 let lastDisconnectConnectionId: string | null = null;
+let heartbeatIntervalId: number | null = null;
+let lastLoggedVisibilityState: "visible" | "hidden" | null = null;
+let readCheckpointScheduled = false;
+let lastReadCheckpointCommentId = 0;
+
+const presentedQuestionIds = new Set<number>();
 
 const cooldownDuration = 3;
 const stampAnimationDurationMs = 6000;
@@ -121,7 +129,10 @@ function clearStoredIdentity(): void {
   localStorage.removeItem(STORAGE_KEYS.username);
   localStorage.removeItem(STORAGE_KEYS.realName);
   localStorage.removeItem(STORAGE_KEYS.serverSessionId);
+  hasLoggedSessionReady = false;
   hasLoggedStampVisibilityInitialization = false;
+  lastLoggedVisibilityState = null;
+  stopSessionHeartbeat();
 }
 
 function restoreStoredIdentity(): void {
@@ -157,6 +168,10 @@ function invalidateBootstrapResponses(): void {
   latestBootstrapRequestId = bootstrapRequestSequence;
 }
 
+function currentVisibilityState(): "visible" | "hidden" {
+  return document.visibilityState === "visible" ? "visible" : "hidden";
+}
+
 function trackUserAction(payload: UserActionLogEventPayload): void {
   if (!ready.value) return;
 
@@ -168,8 +183,57 @@ function trackUserAction(payload: UserActionLogEventPayload): void {
     session: sessionName.value,
     name,
     realName: actualName,
+    clientSessionId,
+    occurredAt: new Date().toISOString(),
     ...payload,
   }).catch(() => undefined);
+}
+
+function logSessionReady(): void {
+  if (hasLoggedSessionReady) return;
+
+  hasLoggedSessionReady = true;
+  trackUserAction({
+    eventType: "session_ready",
+  });
+}
+
+function stopSessionHeartbeat(): void {
+  if (heartbeatIntervalId === null) return;
+  window.clearInterval(heartbeatIntervalId);
+  heartbeatIntervalId = null;
+}
+
+function ensureSessionHeartbeat(): void {
+  if (!ready.value || currentVisibilityState() !== "visible") {
+    stopSessionHeartbeat();
+    return;
+  }
+  if (heartbeatIntervalId !== null) return;
+
+  heartbeatIntervalId = window.setInterval(() => {
+    trackUserAction({
+      eventType: "session_heartbeat",
+      visibilityState: currentVisibilityState(),
+    });
+  }, 60_000);
+}
+
+function logVisibilityState(force = false): void {
+  const visibilityState = currentVisibilityState();
+  if (!force && lastLoggedVisibilityState === visibilityState) return;
+
+  lastLoggedVisibilityState = visibilityState;
+  trackUserAction({
+    eventType: "page_visibility_changed",
+    visibilityState,
+  });
+  ensureSessionHeartbeat();
+}
+
+function handleVisibilityChange(): void {
+  if (!ready.value) return;
+  logVisibilityState();
 }
 
 function logStampVisibilityInitialization(): void {
@@ -179,6 +243,18 @@ function logStampVisibilityInitialization(): void {
   trackUserAction({
     eventType: "stamp_visibility_initialized",
     stampAnimationsEnabled: showStampAnimations.value,
+  });
+}
+
+function logQuestionPresented(question: QuestionItem): void {
+  if (!ready.value || presentedQuestionIds.has(question.id)) return;
+
+  presentedQuestionIds.add(question.id);
+  trackUserAction({
+    eventType: "question_presented",
+    questionId: question.id,
+    targetType: "question",
+    targetId: question.id,
   });
 }
 
@@ -201,6 +277,14 @@ function createConnectionId(): string {
   }
 
   return `presence-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
+
+function createClientSessionId(): string {
+  if (typeof globalThis.crypto.randomUUID === "function") {
+    return globalThis.crypto.randomUUID();
+  }
+
+  return `client-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
 
 function buildDisconnectPresencePayload(): {
@@ -240,6 +324,7 @@ function notifyPresenceDisconnect(): void {
 }
 
 function handlePageExit(): void {
+  stopSessionHeartbeat();
   notifyPresenceDisconnect();
   disconnectWebSocket();
 }
@@ -286,6 +371,7 @@ function connectWebSocket(
       username.value || undefined,
       realName.value || undefined,
       connectionId,
+      clientSessionId,
     ),
   );
 
@@ -417,6 +503,7 @@ function updateLatestQuestion(question: QuestionItem): void {
     isNewerQuestion(question, latestQuestion.value)
   ) {
     latestQuestion.value = question;
+    logQuestionPresented(question);
   }
 }
 
@@ -454,6 +541,7 @@ async function loadBootstrap(): Promise<void> {
   try {
     const response: BootstrapResponse = await fetchBootstrap(
       sessionName.value,
+      clientSessionId,
       ready.value ? username.value : undefined,
       ready.value ? realName.value : undefined,
     );
@@ -553,6 +641,62 @@ async function scrollToBottom(): Promise<void> {
   await nextTick();
   const el = messageListRef.value?.listWrapper;
   if (el !== null && el !== undefined) el.scrollTop = el.scrollHeight;
+  scheduleReadCheckpointEvaluation();
+}
+
+function handleMessageListScroll(): void {
+  scheduleReadCheckpointEvaluation();
+}
+
+function scheduleReadCheckpointEvaluation(): void {
+  if (readCheckpointScheduled) return;
+
+  readCheckpointScheduled = true;
+  window.requestAnimationFrame(() => {
+    readCheckpointScheduled = false;
+    evaluateReadCheckpoint();
+  });
+}
+
+function evaluateReadCheckpoint(): void {
+  if (!ready.value || currentVisibilityState() !== "visible") return;
+
+  const listElement = messageListRef.value?.listWrapper;
+  if (!(listElement instanceof HTMLElement)) return;
+
+  const containerRect = listElement.getBoundingClientRect();
+  const visibleIds = new Set<number>();
+  listElement
+    .querySelectorAll<HTMLElement>("[data-message-id]")
+    .forEach((element) => {
+      const rect = element.getBoundingClientRect();
+      if (rect.bottom <= containerRect.top || rect.top >= containerRect.bottom) {
+        return;
+      }
+
+      const rawMessageId = Number(element.dataset.messageId);
+      if (!Number.isInteger(rawMessageId) || rawMessageId <= 0) return;
+      visibleIds.add(rawMessageId);
+    });
+
+  if (visibleIds.size === 0) return;
+
+  const lastVisibleCommentId = Math.max(...Array.from(visibleIds));
+  if (lastVisibleCommentId <= lastReadCheckpointCommentId) return;
+
+  lastReadCheckpointCommentId = lastVisibleCommentId;
+  const unreadCount = messages.value.filter(
+    (message) => message.id > lastVisibleCommentId,
+  ).length;
+
+  trackUserAction({
+    eventType: "read_checkpoint",
+    lastVisibleCommentId,
+    visibleCount: visibleIds.size,
+    unreadCount,
+    targetType: "comment",
+    targetId: lastVisibleCommentId,
+  });
 }
 
 // === 送信処理 ===
@@ -568,7 +712,11 @@ async function submitComment(
   }
 }
 
-async function sendComment(text: string): Promise<void> {
+async function sendComment(payload: {
+  text: string;
+  draftDurationMs: number;
+}): Promise<void> {
+  const text = payload.text.trim();
   if (!ready.value || text.length === 0 || submitPending.value) return;
 
   try {
@@ -579,6 +727,15 @@ async function sendComment(text: string): Promise<void> {
       text,
       stamp: null,
       source: "textbox",
+    });
+    trackUserAction({
+      eventType: "comment_submit_context",
+      commentId: created.id,
+      source: "textbox",
+      textLength: text.length,
+      draftDurationMs: payload.draftDurationMs,
+      targetType: "comment",
+      targetId: created.id,
     });
     appendMessage(created);
   } catch (error) {
@@ -620,6 +777,15 @@ async function sendTemplate(text: string): Promise<void> {
       stamp: null,
       source: "template",
     });
+    trackUserAction({
+      eventType: "comment_submit_context",
+      commentId: created.id,
+      source: "template",
+      textLength: text.length,
+      draftDurationMs: 0,
+      targetType: "comment",
+      targetId: created.id,
+    });
     appendMessage(created);
   } catch (error) {
     window.alert(
@@ -632,14 +798,30 @@ async function sendTemplate(text: string): Promise<void> {
 async function sendQuestion(): Promise<void> {
   if (!ready.value || submitPending.value || latestQuestion.value === null)
     return;
+  const question = latestQuestion.value;
   try {
     const created = await submitComment({
       session: sessionName.value,
       name: username.value,
       realName: realName.value,
-      text: latestQuestion.value.text,
+      text: question.text,
       stamp: null,
       source: "ai_question",
+    });
+    trackUserAction({
+      eventType: "question_selected",
+      questionId: question.id,
+      targetType: "question",
+      targetId: question.id,
+    });
+    trackUserAction({
+      eventType: "comment_submit_context",
+      commentId: created.id,
+      source: "ai_question",
+      textLength: question.text.length,
+      draftDurationMs: 0,
+      targetType: "comment",
+      targetId: created.id,
     });
     appendMessage(created);
   } catch (error) {
@@ -653,6 +835,19 @@ function handleTemplateSnapshot(templates: string[]): void {
   trackUserAction({
     eventType: "template_snapshot",
     templates: [...templates],
+  });
+}
+
+function handleTemplateModalOpened(): void {
+  trackUserAction({
+    eventType: "template_modal_opened",
+  });
+}
+
+function handleTemplateSelected(text: string): void {
+  trackUserAction({
+    eventType: "template_selected",
+    templateText: text,
   });
 }
 
@@ -675,6 +870,23 @@ function toggleStampAnimations(): void {
   trackUserAction({
     eventType: "stamp_visibility_toggled",
     stampAnimationsEnabled: showStampAnimations.value,
+  });
+}
+
+function handleDraftStarted(): void {
+  trackUserAction({
+    eventType: "comment_draft_started",
+  });
+}
+
+function handleDraftAbandoned(payload: {
+  draftDurationMs: number;
+  abandonReason: "cleared" | "inactive" | "unmounted";
+}): void {
+  trackUserAction({
+    eventType: "comment_draft_abandoned",
+    draftDurationMs: payload.draftDurationMs,
+    abandonReason: payload.abandonReason,
   });
 }
 
@@ -714,6 +926,15 @@ async function sendStamp(stampName: string): Promise<void> {
       stamp: stampName,
       source: "stamp",
     });
+    trackUserAction({
+      eventType: "comment_submit_context",
+      commentId: created.id,
+      source: "stamp",
+      textLength: 0,
+      draftDurationMs: 0,
+      targetType: "comment",
+      targetId: created.id,
+    });
     appendMessage(created);
     startCooldown();
   } catch (error) {
@@ -733,15 +954,43 @@ function handleSaveName(displayName: string, actualName: string): void {
   persistIdentity();
   invalidateBootstrapResponses();
   connectWebSocket({ refreshBootstrapOnOpen: true });
-  logStampVisibilityInitialization();
 }
 
 // === ライフサイクル ===
 
 watch(ready, async (value) => {
-  if (!value) return;
+  if (!value) {
+    stopSessionHeartbeat();
+    return;
+  }
+  logSessionReady();
+  logVisibilityState(true);
+  logStampVisibilityInitialization();
+  if (latestQuestion.value !== null) {
+    logQuestionPresented(latestQuestion.value);
+  }
   await nextTick();
   void scrollToBottom();
+});
+
+watch(messageListRef, (value, previousValue) => {
+  const previousElement = previousValue?.listWrapper ?? null;
+  if (previousElement instanceof HTMLElement) {
+    previousElement.removeEventListener("scroll", handleMessageListScroll);
+  }
+
+  const nextElement = value?.listWrapper ?? null;
+  if (nextElement instanceof HTMLElement) {
+    nextElement.addEventListener("scroll", handleMessageListScroll, {
+      passive: true,
+    });
+  }
+
+  scheduleReadCheckpointEvaluation();
+});
+
+watch(messages, () => {
+  scheduleReadCheckpointEvaluation();
 });
 
 onMounted(() => {
@@ -749,12 +998,12 @@ onMounted(() => {
   window.addEventListener("resize", syncAppViewportHeight);
   window.addEventListener("orientationchange", syncAppViewportHeight);
   window.visualViewport?.addEventListener("resize", syncAppViewportHeight);
+  document.addEventListener("visibilitychange", handleVisibilityChange);
   window.addEventListener("pagehide", handlePageExit);
   window.addEventListener("beforeunload", handlePageExit);
   restoreStoredIdentity();
   if (ready.value) {
     connectWebSocket();
-    logStampVisibilityInitialization();
   }
   void loadBootstrap();
 });
@@ -764,10 +1013,16 @@ onBeforeUnmount(() => {
   window.removeEventListener("resize", syncAppViewportHeight);
   window.removeEventListener("orientationchange", syncAppViewportHeight);
   window.visualViewport?.removeEventListener("resize", syncAppViewportHeight);
+  document.removeEventListener("visibilitychange", handleVisibilityChange);
   window.removeEventListener("pagehide", handlePageExit);
   window.removeEventListener("beforeunload", handlePageExit);
+  const listElement = messageListRef.value?.listWrapper ?? null;
+  if (listElement instanceof HTMLElement) {
+    listElement.removeEventListener("scroll", handleMessageListScroll);
+  }
   document.documentElement.style.removeProperty(APP_VIEWPORT_HEIGHT_CSS_VAR);
   clearCooldownInterval();
+  stopSessionHeartbeat();
   clearStampRemovalTimeouts();
   activeStamps.value = [];
   handlePageExit();
@@ -850,6 +1105,10 @@ onBeforeUnmount(() => {
           @send-question="sendQuestion"
           @send-stamp="sendStamp"
           @toggle-stamp-animations="toggleStampAnimations"
+          @draft-started="handleDraftStarted"
+          @draft-abandoned="handleDraftAbandoned"
+          @template-modal-opened="handleTemplateModalOpened"
+          @template-selected="handleTemplateSelected"
           @template-snapshot="handleTemplateSnapshot"
           @template-registered="handleTemplateRegistered"
           @template-deleted="handleTemplateDeleted"

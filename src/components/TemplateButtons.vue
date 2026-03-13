@@ -9,6 +9,8 @@ defineProps<{
 
 const emit = defineEmits<{
   (e: "send", text: string): void;
+  (e: "modal-opened"): void;
+  (e: "selected", text: string): void;
   (e: "snapshot", templates: string[]): void;
   (e: "registered", text: string): void;
   (e: "deleted", text: string): void;
@@ -89,11 +91,17 @@ function removeTemplate(index: number) {
 
 function openModal() {
   isModalOpen.value = true;
+  emit("modal-opened");
 }
 
 function closeModal() {
   isModalOpen.value = false;
   newTemplateText.value = "";
+}
+
+function selectTemplate(text: string): void {
+  emit("selected", text);
+  emit("send", text);
 }
 </script>
 
@@ -110,7 +118,7 @@ function closeModal() {
           class="beaver-template-btn"
           :disabled="disabled"
           :title="tmpl"
-          @click="emit('send', tmpl)"
+          @click="selectTemplate(tmpl)"
         >
           {{ tmpl }}
         </button>
