@@ -179,6 +179,8 @@ function resetDraftTracking(): void {
     <div class="beaver-input-top-row">
       <!-- AI質問ショートカット -->
       <QuestionBar
+
+
         v-if="latestQuestion !== null"
         :question="latestQuestion"
         :disabled="submitPending"
@@ -188,6 +190,9 @@ function resetDraftTracking(): void {
       <!-- 定型文（入力欄の上、横スワイプ） -->
       <TemplateButtons
         :disabled="submitPending"
+        :cooldown-active="cooldownActive"
+        :cooldown-remaining="cooldownRemaining"
+        :cooldown-duration="cooldownDuration"
         @send="(text) => emit('send-template', text)"
         @modal-opened="emit('template-modal-opened')"
         @selected="(text) => emit('template-selected', text)"

@@ -89,6 +89,7 @@ let readCheckpointScheduled = false;
 let lastReadCheckpointCommentId = 0;
 
 const presentedQuestionIds = new Set<number>();
+const dismissedQuestionIds = new Set<number>();
 
 const cooldownDuration = 3;
 const stampAnimationDurationMs = 6000;
@@ -498,6 +499,8 @@ function findLatestQuestion(questions: QuestionItem[]): QuestionItem | null {
 }
 
 function updateLatestQuestion(question: QuestionItem): void {
+  if (dismissedQuestionIds.has(question.id)) return;
+
   if (
     latestQuestion.value === null ||
     isNewerQuestion(question, latestQuestion.value)
@@ -520,9 +523,13 @@ function applyBootstrapResponse(response: BootstrapResponse): void {
     participants.value = [...response.participants];
   }
 
-  const bootstrapLatestQuestion = findLatestQuestion(response.questions);
+  const bootstrapLatestQuestion = findLatestQuestion(
+    response.questions.filter((q) => !dismissedQuestionIds.has(q.id))
+  );
   if (bootstrapLatestQuestion !== null) {
     updateLatestQuestion(bootstrapLatestQuestion);
+  } else {
+    latestQuestion.value = null;
   }
 
   void scrollToBottom();
@@ -767,7 +774,7 @@ async function handleToggleReaction(
 
 // 定型文を即時送信
 async function sendTemplate(text: string): Promise<void> {
-  if (!ready.value || submitPending.value) return;
+  if (!ready.value || cooldownActive.value || submitPending.value) return;
   try {
     const created = await submitComment({
       session: sessionName.value,
@@ -787,6 +794,7 @@ async function sendTemplate(text: string): Promise<void> {
       targetId: created.id,
     });
     appendMessage(created);
+    startCooldown();
   } catch (error) {
     window.alert(
       error instanceof Error ? error.message : "送信に失敗しました。",
@@ -824,6 +832,10 @@ async function sendQuestion(): Promise<void> {
       targetId: created.id,
     });
     appendMessage(created);
+    dismissedQuestionIds.add(question.id);
+    if (latestQuestion.value?.id === question.id) {
+      latestQuestion.value = null;
+    }
   } catch (error) {
     window.alert(
       error instanceof Error ? error.message : "送信に失敗しました。",

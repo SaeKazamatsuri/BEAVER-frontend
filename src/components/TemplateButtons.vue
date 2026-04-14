@@ -1,10 +1,13 @@
 <script setup lang="ts">
-import { ref, onMounted } from "vue";
+import { ref, onMounted, computed } from "vue";
 import { Icon } from "@iconify/vue";
 
 // 定型文ボタン群コンポーネント（ローカルストレージ管理）
-defineProps<{
+const props = defineProps<{
   disabled: boolean;
+  cooldownActive?: boolean;
+  cooldownRemaining?: number;
+  cooldownDuration?: number;
 }>();
 
 const emit = defineEmits<{
@@ -23,6 +26,14 @@ const defaultTemplates = ["こんにちは", "ありがとうございました"
 
 const isModalOpen = ref(false);
 const newTemplateText = ref("");
+
+const overlayHeightPercent = computed<number>(() => {
+  if (!props.cooldownDuration) return 0;
+  return Math.max(
+    0,
+    Math.min(100, ((props.cooldownRemaining || 0) / props.cooldownDuration) * 100),
+  );
+});
 
 function normalizeTemplates(value: unknown): string[] | null {
   if (!Array.isArray(value)) {
@@ -106,7 +117,7 @@ function selectTemplate(text: string): void {
 </script>
 
 <template>
-  <div class="beaver-template-container">
+  <div class="beaver-template-container" style="position: relative;">
     <div class="beaver-template-scroll">
       <div
         v-for="(tmpl, idx) in templates"
@@ -116,16 +127,25 @@ function selectTemplate(text: string): void {
         <button
           type="button"
           class="beaver-template-btn"
-          :disabled="disabled"
+          :disabled="props.disabled || props.cooldownActive"
           :title="tmpl"
           @click="selectTemplate(tmpl)"
         >
           {{ tmpl }}
         </button>
       </div>
-      <button type="button" class="beaver-template-manage" @click="openModal">
+      <button type="button" class="beaver-template-manage" @click="openModal" :disabled="props.disabled || props.cooldownActive">
         <Icon icon="mdi:cog" style="vertical-align: -0.125em;" /> 定型文を管理
       </button>
+    </div>
+
+    <!-- クールダウンオーバーレイ -->
+    <div v-show="props.cooldownActive" class="beaver-stamp-overlay">
+      <div
+        class="beaver-stamp-overlay-fill"
+        :style="{ height: `${overlayHeightPercent}%` }"
+      />
+      <span>{{ Math.ceil(props.cooldownRemaining || 0) }}</span>
     </div>
 
     <!-- 定型文管理モーダル -->
