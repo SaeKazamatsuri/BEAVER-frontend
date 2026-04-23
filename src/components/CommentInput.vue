@@ -175,19 +175,8 @@ function resetDraftTracking(): void {
       />
     </div>
 
-    <!-- 上段：AI質問 と 定型文 -->
+    <!-- 上段：AI質問 と 定型文（同一横スクロール列） -->
     <div class="beaver-input-top-row">
-      <!-- AI質問ショートカット -->
-      <QuestionBar
-
-
-        v-if="latestQuestion !== null"
-        :question="latestQuestion"
-        :disabled="submitPending"
-        @send="emit('send-question')"
-      />
-
-      <!-- 定型文（入力欄の上、横スワイプ） -->
       <TemplateButtons
         :disabled="submitPending"
         :cooldown-active="cooldownActive"
@@ -199,7 +188,16 @@ function resetDraftTracking(): void {
         @snapshot="(templates) => emit('template-snapshot', templates)"
         @registered="(text) => emit('template-registered', text)"
         @deleted="(text) => emit('template-deleted', text)"
-      />
+      >
+        <template #prefix>
+          <QuestionBar
+            v-if="latestQuestion !== null"
+            :question="latestQuestion"
+            :disabled="submitPending"
+            @send="emit('send-question')"
+          />
+        </template>
+      </TemplateButtons>
     </div>
 
     <!-- 下段：テキスト入力＋送信 -->

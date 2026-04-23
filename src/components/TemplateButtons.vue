@@ -119,6 +119,7 @@ function selectTemplate(text: string): void {
 <template>
   <div class="beaver-template-container" style="position: relative;">
     <div class="beaver-template-scroll">
+      <slot name="prefix" />
       <div
         v-for="(tmpl, idx) in templates"
         :key="idx"

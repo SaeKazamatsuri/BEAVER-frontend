@@ -335,9 +335,6 @@ button {
 
 /* ── ボタン群・定型文横一覧 ── */
 .beaver-input-top-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
   width: 100%;
 }
 
@@ -548,6 +545,7 @@ button {
   border: 1.5px solid var(--color-border-blue);
   padding: 8px 12px;
   box-shadow: var(--shadow-card);
+  flex-shrink: 0;
 }
 
 .beaver-question-badge {
@@ -786,7 +784,7 @@ button {
   gap: 5px;
 }
 
-.beaver-template-btn {
+.beaver-template-grid .beaver-template-btn {
   width: 100%;
   text-align: left;
   background: rgba(235, 82, 113, 0.07);
@@ -804,17 +802,17 @@ button {
   line-height: 1.4;
 }
 
-.beaver-template-btn:hover:not(:disabled) {
+.beaver-template-grid .beaver-template-btn:hover:not(:disabled) {
   background: rgba(235, 82, 113, 0.14);
   border-color: var(--color-accent);
 }
 
-.beaver-template-btn:active:not(:disabled) {
+.beaver-template-grid .beaver-template-btn:active:not(:disabled) {
   transform: scale(0.97);
   background: rgba(235, 82, 113, 0.22);
 }
 
-.beaver-template-btn:disabled {
+.beaver-template-grid .beaver-template-btn:disabled {
   opacity: 0.45;
   cursor: not-allowed;
 }
