@@ -6,6 +6,7 @@ const props = defineProps<{
   message: CommentItem;
   reactionTypes: ReactionType[];
   resolveStampPath: (path: string | null) => string;
+  reactionsDisabled?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -51,6 +52,7 @@ function isReactedByMe(key: string) {
         type="button"
         class="reaction-button"
         :class="{ active: isReactedByMe(rt.key) }"
+        :disabled="props.reactionsDisabled === true"
         @click="emit('toggle-reaction', rt.key)"
         :title="rt.label"
       >

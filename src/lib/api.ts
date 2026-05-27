@@ -66,6 +66,22 @@ export function buildWsUrl(
   return url.toString();
 }
 
+export function buildClientWsUrl(
+  session: string,
+  name: string,
+  realName: string,
+  connectionId?: string,
+  clientSessionId?: string,
+): string {
+  const url = new URL(WS_BASE_URL.replace(/\/ws$/, "/client/ws"));
+  url.searchParams.set("session", session);
+  url.searchParams.set("name", name);
+  url.searchParams.set("realName", realName);
+  if (connectionId) url.searchParams.set("connectionId", connectionId);
+  if (clientSessionId) url.searchParams.set("clientSessionId", clientSessionId);
+  return url.toString();
+}
+
 export function buildGoogleLoginUrl(returnTo: string): string {
   const url = buildApiUrl("/auth/google/start");
   url.searchParams.set("returnTo", returnTo);
@@ -112,6 +128,27 @@ export async function fetchBootstrap(
   return data;
 }
 
+export async function fetchClientBootstrap(
+  rawSession: string,
+  name: string,
+  realName: string,
+  clientSessionId: string,
+): Promise<BootstrapResponse> {
+  const url = buildApiUrl("/api/client/bootstrap");
+  if (rawSession.trim().length > 0) url.searchParams.set("session", rawSession);
+  url.searchParams.set("name", name);
+  url.searchParams.set("realName", realName);
+  if (clientSessionId.trim().length > 0) {
+    url.searchParams.set("clientSessionId", clientSessionId);
+  }
+
+  const response = await fetch(url, { credentials: "include" });
+  if (!response.ok) throw new Error(await parseErrorMessage(response));
+  const data: unknown = await response.json();
+  if (!isBootstrapResponse(data)) throw new Error("Invalid bootstrap response");
+  return data;
+}
+
 export async function postComment(
   payload: CreateCommentPayload,
 ): Promise<CommentItem> {
@@ -131,6 +168,18 @@ export async function postUserActionLog(
   payload: UserActionLogPayload,
 ): Promise<void> {
   const response = await fetch(buildApiUrl("/api/user-action-logs"), {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) throw new Error(await parseErrorMessage(response));
+}
+
+export async function postClientUserActionLog(
+  payload: UserActionLogPayload,
+): Promise<void> {
+  const response = await fetch(buildApiUrl("/api/client/user-action-logs"), {
     method: "POST",
     credentials: "include",
     headers: { "Content-Type": "application/json" },

@@ -9,6 +9,7 @@ const props = defineProps<{
   loadError: string;
   reactionTypes: ReactionType[];
   resolveStampPath: (path: string | null) => string;
+  reactionsDisabled?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -35,6 +36,7 @@ defineExpose({ listWrapper });
         :message="message"
         :reaction-types="props.reactionTypes"
         :resolve-stamp-path="resolveStampPath"
+        :reactions-disabled="props.reactionsDisabled === true"
         @toggle-reaction="
           (key: string) => emit('toggle-reaction', message.id, key)
         "

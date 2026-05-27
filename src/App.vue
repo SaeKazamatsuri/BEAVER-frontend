@@ -10,14 +10,17 @@ import {
 
 import logoUrl from "./assets/BEAVERlogo.png";
 import {
+  buildClientWsUrl,
   buildWsUrl,
   buildGoogleLoginUrl,
   disconnectPresence,
   fetchBootstrap,
+  fetchClientBootstrap,
   fetchMe,
   fetchUserNote,
   generateQuestions,
   logUserQuestionInteraction,
+  postClientUserActionLog,
   postComment,
   postUserActionLog,
   rateQuestions,
@@ -37,6 +40,7 @@ import type {
   QuestionItem,
   ReactionType,
   StampAsset,
+  UserActionLogPayload,
   UserActionLogEventPayload,
 } from "./lib/types";
 import { isWsEnvelope } from "./lib/types";
@@ -67,6 +71,10 @@ const clientSessionId = createClientSessionId();
 const username = ref("");
 const realName = ref("");
 const currentUser = ref<AuthenticatedUser | null>(null);
+const readonlyMode = ref(false);
+const readonlyPasswordModalVisible = ref(false);
+const readonlyPasswordDraft = ref("");
+const readonlyAuthError = ref("");
 const nicknameDraft = ref("");
 const authPending = ref(true);
 const authError = ref("");
@@ -124,8 +132,17 @@ const stampAnimationDurationMs = 6000;
 
 const showStampAnimations = ref(true);
 
+const readonlyIdentity = {
+  name: "admin",
+  realName: "admin",
+} as const;
+
 const hasBootstrapped = computed<boolean>(
   () => serverSessionId.value.length > 0,
+);
+
+const canMutate = computed<boolean>(
+  () => ready.value && !readonlyMode.value && currentUser.value !== null,
 );
 
 const APP_VIEWPORT_HEIGHT_CSS_VAR = "--app-viewport-height";
@@ -155,6 +172,7 @@ function readSessionQuery(): string {
 // === LocalStorage ===
 
 function restoreStoredIdentity(): void {
+  if (readonlyMode.value) return;
   ready.value =
     currentUser.value !== null &&
     currentUser.value.nickname !== null &&
@@ -189,6 +207,40 @@ async function loadCurrentUser(): Promise<void> {
 
 function startGoogleLogin(): void {
   window.location.href = buildGoogleLoginUrl(window.location.href);
+}
+
+function openReadonlyPasswordModal(): void {
+  readonlyPasswordDraft.value = "";
+  readonlyAuthError.value = "";
+  readonlyPasswordModalVisible.value = true;
+}
+
+function closeReadonlyPasswordModal(): void {
+  readonlyPasswordModalVisible.value = false;
+  readonlyAuthError.value = "";
+}
+
+function expectedReadonlyPassword(): string {
+  return sessionName.value.trim() || "default";
+}
+
+function startReadonlyMode(): void {
+  if (readonlyPasswordDraft.value.trim() !== expectedReadonlyPassword()) {
+    readonlyAuthError.value = "パスワードが正しくありません。";
+    return;
+  }
+
+  readonlyMode.value = true;
+  readonlyPasswordModalVisible.value = false;
+  readonlyAuthError.value = "";
+  currentUser.value = null;
+  username.value = readonlyIdentity.name;
+  realName.value = readonlyIdentity.realName;
+  ready.value = true;
+  activeMainTab.value = "chat";
+  invalidateBootstrapResponses();
+  connectWebSocket({ refreshBootstrapOnOpen: true });
+  void loadBootstrap();
 }
 
 async function saveNickname(): Promise<void> {
@@ -259,18 +311,25 @@ function currentVisibilityState(): "visible" | "hidden" {
 function trackUserAction(payload: UserActionLogEventPayload): void {
   if (!ready.value) return;
 
-  const name = username.value.trim();
-  const actualName = realName.value.trim();
+  const name = readonlyMode.value ? readonlyIdentity.name : username.value.trim();
+  const actualName = readonlyMode.value
+    ? readonlyIdentity.realName
+    : realName.value.trim();
   if (name.length === 0 || actualName.length === 0) return;
 
-  void postUserActionLog({
+  const request: UserActionLogPayload = {
     session: sessionName.value,
     name,
     realName: actualName,
     clientSessionId,
     occurredAt: new Date().toISOString(),
     ...payload,
-  }).catch(() => undefined);
+  };
+
+  const submitLog = readonlyMode.value
+    ? postClientUserActionLog
+    : postUserActionLog;
+  void submitLog(request).catch(() => undefined);
 }
 
 function logSessionReady(): void {
@@ -375,7 +434,7 @@ function buildDisconnectPresencePayload(): {
   session: string;
   connectionId: string;
 } | null {
-  if (!ready.value) return null;
+  if (!ready.value || readonlyMode.value) return null;
 
   const connectionId = activePresenceConnectionId;
   if (connectionId === null) {
@@ -440,11 +499,19 @@ function connectWebSocket(
   activePresenceConnectionId = connectionId;
   lastDisconnectConnectionId = null;
   const ws = new WebSocket(
-    buildWsUrl(
-      sessionName.value,
-      connectionId,
-      clientSessionId,
-    ),
+    readonlyMode.value
+      ? buildClientWsUrl(
+          sessionName.value,
+          readonlyIdentity.name,
+          readonlyIdentity.realName,
+          connectionId,
+          clientSessionId,
+        )
+      : buildWsUrl(
+          sessionName.value,
+          connectionId,
+          clientSessionId,
+        ),
   );
 
   ws.onopen = () => {
@@ -617,10 +684,17 @@ async function loadBootstrap(): Promise<void> {
   }
 
   try {
-    const response: BootstrapResponse = await fetchBootstrap(
-      sessionName.value,
-      clientSessionId,
-    );
+    const response: BootstrapResponse = readonlyMode.value
+      ? await fetchClientBootstrap(
+          sessionName.value,
+          readonlyIdentity.name,
+          readonlyIdentity.realName,
+          clientSessionId,
+        )
+      : await fetchBootstrap(
+          sessionName.value,
+          clientSessionId,
+        );
     if (requestId !== latestBootstrapRequestId) return;
     applyBootstrapResponse(response);
     loadError.value = "";
@@ -638,7 +712,7 @@ async function loadBootstrap(): Promise<void> {
 }
 
 async function loadUserNote(): Promise<void> {
-  if (!ready.value) return;
+  if (!canMutate.value) return;
   try {
     const response = await fetchUserNote(sessionName.value);
     userNote.value = response.text;
@@ -650,7 +724,7 @@ async function loadUserNote(): Promise<void> {
 }
 
 function scheduleNoteSave(): void {
-  if (!ready.value || !noteLoaded.value) return;
+  if (!canMutate.value || !noteLoaded.value) return;
   if (noteSaveTimeoutId !== null) {
     window.clearTimeout(noteSaveTimeoutId);
   }
@@ -662,7 +736,7 @@ function scheduleNoteSave(): void {
 }
 
 async function persistUserNote(): Promise<void> {
-  if (!ready.value) return;
+  if (!canMutate.value) return;
   noteSaveStatus.value = "saving";
   try {
     await saveUserNote({
@@ -687,7 +761,7 @@ function questionStyleLabel(style: UserGeneratedQuestionItem["style"]): string {
 }
 
 async function handleGenerateQuestions(): Promise<void> {
-  if (!ready.value || questionGenerationPending.value) return;
+  if (!canMutate.value || questionGenerationPending.value) return;
   if (noteSaveTimeoutId !== null) {
     window.clearTimeout(noteSaveTimeoutId);
     noteSaveTimeoutId = null;
@@ -712,7 +786,7 @@ async function handleGenerateQuestions(): Promise<void> {
 }
 
 function handleSelectGeneratedQuestion(questionId: number): void {
-  if (!ready.value || submitPending.value) return;
+  if (!canMutate.value || submitPending.value) return;
   const selectedQuestion = generatedQuestions.value.find(
     (question) => question.id === questionId,
   );
@@ -724,7 +798,7 @@ function handleSelectGeneratedQuestion(questionId: number): void {
 }
 
 async function submitEditedGeneratedQuestion(): Promise<void> {
-  if (!ready.value || submitPending.value) return;
+  if (!canMutate.value || submitPending.value) return;
   if (selectedQuestionId.value === null) return;
   const text = questionEditDraft.value.trim();
   if (text.length === 0) {
@@ -747,6 +821,7 @@ async function submitEditedGeneratedQuestion(): Promise<void> {
 }
 
 async function handleNoSuitableQuestion(): Promise<void> {
+  if (!canMutate.value) return;
   if (activeGenerationId.value.length === 0) return;
   try {
     await logUserQuestionInteraction({
@@ -764,6 +839,7 @@ async function handleNoSuitableQuestion(): Promise<void> {
 }
 
 async function cancelGeneratedQuestion(): Promise<void> {
+  if (!canMutate.value) return;
   if (activeGenerationId.value.length === 0) {
     questionModalMode.value = "hidden";
     selectedQuestionId.value = null;
@@ -795,6 +871,7 @@ function setQuestionRating(questionId: number, rating: number): void {
 }
 
 async function submitQuestionRatings(skipped: boolean): Promise<void> {
+  if (!canMutate.value) return;
   if (activeGenerationId.value.length === 0) return;
   try {
     await rateQuestions({
@@ -972,7 +1049,7 @@ async function sendComment(payload: {
   draftDurationMs: number;
 }): Promise<void> {
   const text = payload.text.trim();
-  if (!ready.value || text.length === 0 || submitPending.value) return;
+  if (!canMutate.value || text.length === 0 || submitPending.value) return;
 
   try {
     const created = await submitComment({
@@ -1005,7 +1082,7 @@ async function handleToggleReaction(
   commentId: number,
   reactionKey: string,
 ): Promise<void> {
-  if (!ready.value) return;
+  if (!canMutate.value) return;
   try {
     await toggleReaction({
       session: sessionName.value,
@@ -1020,7 +1097,7 @@ async function handleToggleReaction(
 
 // 定型文を即時送信
 async function sendTemplate(text: string): Promise<void> {
-  if (!ready.value || cooldownActive.value || submitPending.value) return;
+  if (!canMutate.value || cooldownActive.value || submitPending.value) return;
   try {
     const created = await submitComment({
       session: sessionName.value,
@@ -1050,7 +1127,7 @@ async function sendTemplate(text: string): Promise<void> {
 
 // AI質問ショートカットを即時送信
 async function sendQuestion(): Promise<void> {
-  if (!ready.value || submitPending.value || latestQuestion.value === null)
+  if (!canMutate.value || submitPending.value || latestQuestion.value === null)
     return;
   const question = latestQuestion.value;
   try {
@@ -1132,6 +1209,7 @@ function toggleStampAnimations(): void {
 }
 
 function handleDraftStarted(): void {
+  if (!canMutate.value) return;
   trackUserAction({
     eventType: "comment_draft_started",
   });
@@ -1141,6 +1219,7 @@ function handleDraftAbandoned(payload: {
   draftDurationMs: number;
   abandonReason: "cleared" | "inactive" | "unmounted";
 }): void {
+  if (!canMutate.value) return;
   trackUserAction({
     eventType: "comment_draft_abandoned",
     draftDurationMs: payload.draftDurationMs,
@@ -1174,7 +1253,7 @@ function startCooldown(): void {
 }
 
 async function sendStamp(stampName: string): Promise<void> {
-  if (!ready.value || cooldownActive.value || submitPending.value) return;
+  if (!canMutate.value || cooldownActive.value || submitPending.value) return;
   try {
     const created = await submitComment({
       session: sessionName.value,
@@ -1215,7 +1294,9 @@ watch(ready, async (value) => {
   if (latestQuestion.value !== null) {
     logQuestionPresented(latestQuestion.value);
   }
-  void loadUserNote();
+  if (canMutate.value) {
+    void loadUserNote();
+  }
   await nextTick();
   void scrollToBottom();
 });
@@ -1258,7 +1339,9 @@ onMounted(() => {
     if (ready.value) {
       connectWebSocket();
       void loadBootstrap();
-      void loadUserNote();
+      if (canMutate.value) {
+        void loadUserNote();
+      }
     }
   })();
 });
@@ -1304,12 +1387,46 @@ onBeforeUnmount(() => {
       @retry="loadBootstrap"
     />
 
-    <section v-else-if="currentUser === null" class="beaver-auth-screen">
-      <img :src="logoUrl" alt="BEAVER" class="beaver-auth-logo" />
+    <section v-else-if="currentUser === null && !readonlyMode" class="beaver-auth-screen">
+      <img
+        :src="logoUrl"
+        alt="BEAVER"
+        class="beaver-auth-logo"
+        @dblclick="openReadonlyPasswordModal"
+      />
       <p>shonan-it.ac.jp の Google アカウントでログインしてください。</p>
       <button type="button" class="beaver-send-btn" @click="startGoogleLogin">
         Googleでログイン
       </button>
+      <div v-if="readonlyPasswordModalVisible" class="beaver-modal-backdrop">
+        <section class="beaver-question-modal">
+          <h2>閲覧モード</h2>
+          <form class="beaver-nickname-form" @submit.prevent="startReadonlyMode">
+            <input
+              v-model.trim="readonlyPasswordDraft"
+              class="beaver-auth-input"
+              type="password"
+              autocomplete="current-password"
+              placeholder="パスワード"
+            />
+            <p v-if="readonlyAuthError.length > 0" class="beaver-auth-error">
+              {{ readonlyAuthError }}
+            </p>
+            <div class="beaver-modal-actions">
+              <button
+                type="submit"
+                class="beaver-send-btn"
+                :disabled="readonlyPasswordDraft.trim().length === 0"
+              >
+                開く
+              </button>
+              <button type="button" class="beaver-secondary-btn" @click="closeReadonlyPasswordModal">
+                キャンセル
+              </button>
+            </div>
+          </form>
+        </section>
+      </div>
     </section>
 
     <section v-else-if="!ready" class="beaver-auth-screen">
@@ -1338,7 +1455,7 @@ onBeforeUnmount(() => {
       <MobileTopBar class="mobile-only" :participants="participants" />
 
       <!-- 左ペイン: スタンプ -->
-      <aside class="beaver-stamp-sidebar pc-only">
+      <aside v-if="!readonlyMode" class="beaver-stamp-sidebar pc-only">
         <p class="beaver-stamp-title">
           <Icon icon="mdi:sticker-emoji" class="mr-1" style="vertical-align: -0.125em;" /> スタンプ
         </p>
@@ -1367,6 +1484,7 @@ onBeforeUnmount(() => {
             チャット
           </button>
           <button
+            v-if="!readonlyMode"
             type="button"
             class="beaver-main-tab"
             :class="{ 'is-active': activeMainTab === 'note' }"
@@ -1375,6 +1493,7 @@ onBeforeUnmount(() => {
             メモ
           </button>
           <button
+            v-if="!readonlyMode"
             type="button"
             class="beaver-main-tab"
             @click="openNicknameModal"
@@ -1390,10 +1509,11 @@ onBeforeUnmount(() => {
           :load-error="loadError"
           :reaction-types="reactionTypes"
           :resolve-stamp-path="resolveStampPath"
+          :reactions-disabled="readonlyMode"
           @toggle-reaction="handleToggleReaction"
         />
 
-        <section v-else class="beaver-note-panel">
+        <section v-else-if="!readonlyMode" class="beaver-note-panel">
           <div class="beaver-note-toolbar">
             <span class="beaver-note-status">
               {{
@@ -1424,6 +1544,7 @@ onBeforeUnmount(() => {
 
         <!-- コメント入力エリア（定型文と質問が上、入力欄が下） -->
         <CommentInput
+          v-if="!readonlyMode"
           :latest-question="latestQuestion"
           :submit-pending="submitPending"
           :stamps="stamps"
@@ -1477,7 +1598,7 @@ onBeforeUnmount(() => {
         </transition-group>
       </div>
 
-      <div v-if="questionModalMode !== 'hidden'" class="beaver-modal-backdrop">
+      <div v-if="questionModalMode !== 'hidden' && !readonlyMode" class="beaver-modal-backdrop">
         <section class="beaver-question-modal">
           <template v-if="questionModalMode === 'select'">
             <h2>質問を選択</h2>
@@ -1560,7 +1681,7 @@ onBeforeUnmount(() => {
         </section>
       </div>
 
-      <div v-if="nicknameModalVisible" class="beaver-modal-backdrop">
+      <div v-if="nicknameModalVisible && !readonlyMode" class="beaver-modal-backdrop">
         <section class="beaver-question-modal">
           <h2>名前の変更</h2>
           <form class="beaver-nickname-form" @submit.prevent="saveNicknameChange">
