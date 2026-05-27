@@ -3,6 +3,7 @@ import type {
   CommentItem,
   CreateCommentPayload,
   GenerateQuestionsResponse,
+  LogUserQuestionInteractionPayload,
   MeResponse,
   RateQuestionsPayload,
   SaveNotePayload,
@@ -226,6 +227,21 @@ export async function selectQuestion(
   const data: unknown = await response.json();
   if (!isCommentItem(data)) throw new Error("Invalid selected question response");
   return data;
+}
+
+export async function logUserQuestionInteraction(
+  payload: LogUserQuestionInteractionPayload,
+): Promise<void> {
+  const response = await fetch(
+    buildApiUrl("/api/user-questions/interaction-logs"),
+    {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+  );
+  if (!response.ok) throw new Error(await parseErrorMessage(response));
 }
 
 export async function rateQuestions(

@@ -17,6 +17,7 @@ import {
   fetchMe,
   fetchUserNote,
   generateQuestions,
+  logUserQuestionInteraction,
   postComment,
   postUserActionLog,
   rateQuestions,
@@ -69,6 +70,10 @@ const currentUser = ref<AuthenticatedUser | null>(null);
 const nicknameDraft = ref("");
 const authPending = ref(true);
 const authError = ref("");
+const nicknameModalVisible = ref(false);
+const nicknameEditDraft = ref("");
+const nicknameChangePending = ref(false);
+const nicknameChangeError = ref("");
 const sessionName = ref(readSessionQuery() || "default");
 const serverSessionId = ref("");
 const ready = ref(false);
@@ -84,8 +89,9 @@ const noteSaveStatus = ref<"idle" | "saving" | "saved" | "error">("idle");
 const questionGenerationPending = ref(false);
 const generatedQuestions = ref<UserGeneratedQuestionItem[]>([]);
 const activeGenerationId = ref("");
-const questionModalMode = ref<"hidden" | "select" | "rate">("hidden");
+const questionModalMode = ref<"hidden" | "select" | "edit" | "rate">("hidden");
 const selectedQuestionId = ref<number | null>(null);
+const questionEditDraft = ref("");
 const questionRatings = ref<Record<number, number>>({});
 
 // コンポーネントref（スクロール操作に使用）
@@ -204,6 +210,40 @@ async function saveNickname(): Promise<void> {
       error instanceof Error ? error.message : "プロフィール更新に失敗しました。";
   } finally {
     authPending.value = false;
+  }
+}
+
+function openNicknameModal(): void {
+  nicknameEditDraft.value = currentUser.value?.nickname ?? "";
+  nicknameChangeError.value = "";
+  nicknameModalVisible.value = true;
+}
+
+function closeNicknameModal(): void {
+  if (nicknameChangePending.value) return;
+  nicknameModalVisible.value = false;
+  nicknameChangeError.value = "";
+}
+
+async function saveNicknameChange(): Promise<void> {
+  const nickname = nicknameEditDraft.value.trim();
+  if (nickname.length === 0) {
+    nicknameChangeError.value = "ニックネームを入力してください。";
+    return;
+  }
+  nicknameChangePending.value = true;
+  nicknameChangeError.value = "";
+  try {
+    const response = await updateProfile(nickname);
+    applyAuthenticatedUser(response.user);
+    invalidateBootstrapResponses();
+    connectWebSocket({ refreshBootstrapOnOpen: true });
+    nicknameModalVisible.value = false;
+  } catch (error) {
+    nicknameChangeError.value =
+      error instanceof Error ? error.message : "プロフィール更新に失敗しました。";
+  } finally {
+    nicknameChangePending.value = false;
   }
 }
 
@@ -659,6 +699,7 @@ async function handleGenerateQuestions(): Promise<void> {
     activeGenerationId.value = response.generationId;
     generatedQuestions.value = [...response.questions];
     selectedQuestionId.value = null;
+    questionEditDraft.value = "";
     questionRatings.value = {};
     questionModalMode.value = "select";
   } catch (error) {
@@ -670,19 +711,78 @@ async function handleGenerateQuestions(): Promise<void> {
   }
 }
 
-async function handleSelectGeneratedQuestion(questionId: number): Promise<void> {
+function handleSelectGeneratedQuestion(questionId: number): void {
   if (!ready.value || submitPending.value) return;
+  const selectedQuestion = generatedQuestions.value.find(
+    (question) => question.id === questionId,
+  );
+  if (selectedQuestion === undefined) return;
+
+  selectedQuestionId.value = questionId;
+  questionEditDraft.value = selectedQuestion.text;
+  questionModalMode.value = "edit";
+}
+
+async function submitEditedGeneratedQuestion(): Promise<void> {
+  if (!ready.value || submitPending.value) return;
+  if (selectedQuestionId.value === null) return;
+  const text = questionEditDraft.value.trim();
+  if (text.length === 0) {
+    window.alert("質問を入力してください。");
+    return;
+  }
   try {
-    selectedQuestionId.value = questionId;
     const created = await selectQuestion({
       session: sessionName.value,
-      questionId,
+      questionId: selectedQuestionId.value,
+      text,
     });
     appendMessage(created);
     questionModalMode.value = "rate";
   } catch (error) {
     window.alert(
       error instanceof Error ? error.message : "質問送信に失敗しました。",
+    );
+  }
+}
+
+async function handleNoSuitableQuestion(): Promise<void> {
+  if (activeGenerationId.value.length === 0) return;
+  try {
+    await logUserQuestionInteraction({
+      session: sessionName.value,
+      generationId: activeGenerationId.value,
+      questionId: null,
+      action: "no_suitable_question",
+    });
+    questionModalMode.value = "hidden";
+  } catch (error) {
+    window.alert(
+      error instanceof Error ? error.message : "操作ログの保存に失敗しました。",
+    );
+  }
+}
+
+async function cancelGeneratedQuestion(): Promise<void> {
+  if (activeGenerationId.value.length === 0) {
+    questionModalMode.value = "hidden";
+    selectedQuestionId.value = null;
+    questionEditDraft.value = "";
+    return;
+  }
+  try {
+    await logUserQuestionInteraction({
+      session: sessionName.value,
+      generationId: activeGenerationId.value,
+      questionId: selectedQuestionId.value,
+      action: "question_cancelled",
+    });
+    questionModalMode.value = "hidden";
+    selectedQuestionId.value = null;
+    questionEditDraft.value = "";
+  } catch (error) {
+    window.alert(
+      error instanceof Error ? error.message : "操作ログの保存に失敗しました。",
     );
   }
 }
@@ -1206,7 +1306,6 @@ onBeforeUnmount(() => {
 
     <section v-else-if="currentUser === null" class="beaver-auth-screen">
       <img :src="logoUrl" alt="BEAVER" class="beaver-auth-logo" />
-      <h1>BEAVER</h1>
       <p>shonan-it.ac.jp の Google アカウントでログインしてください。</p>
       <button type="button" class="beaver-send-btn" @click="startGoogleLogin">
         Googleでログイン
@@ -1274,6 +1373,13 @@ onBeforeUnmount(() => {
             @click="activeMainTab = 'note'"
           >
             メモ
+          </button>
+          <button
+            type="button"
+            class="beaver-main-tab"
+            @click="openNicknameModal"
+          >
+            名前の変更
           </button>
         </div>
 
@@ -1387,6 +1493,32 @@ onBeforeUnmount(() => {
                 {{ question.text }}
               </button>
             </div>
+            <div class="beaver-modal-actions">
+              <button type="button" class="beaver-secondary-btn" @click="handleNoSuitableQuestion">
+                ふさわしいものがない
+              </button>
+            </div>
+          </template>
+          <template v-else-if="questionModalMode === 'edit'">
+            <h2>質問を編集</h2>
+            <textarea
+              v-model="questionEditDraft"
+              class="beaver-question-edit-textarea"
+              maxlength="500"
+            />
+            <div class="beaver-modal-actions">
+              <button
+                type="button"
+                class="beaver-send-btn"
+                :disabled="submitPending || questionEditDraft.trim().length === 0"
+                @click="submitEditedGeneratedQuestion"
+              >
+                送信
+              </button>
+              <button type="button" class="beaver-secondary-btn" @click="cancelGeneratedQuestion">
+                質問をやめる
+              </button>
+            </div>
           </template>
           <template v-else>
             <h2>質問を評価</h2>
@@ -1425,6 +1557,36 @@ onBeforeUnmount(() => {
               </button>
             </div>
           </template>
+        </section>
+      </div>
+
+      <div v-if="nicknameModalVisible" class="beaver-modal-backdrop">
+        <section class="beaver-question-modal">
+          <h2>名前の変更</h2>
+          <form class="beaver-nickname-form" @submit.prevent="saveNicknameChange">
+            <input
+              v-model.trim="nicknameEditDraft"
+              class="beaver-auth-input"
+              type="text"
+              maxlength="32"
+              placeholder="ニックネーム"
+            />
+            <p v-if="nicknameChangeError.length > 0" class="beaver-auth-error">
+              {{ nicknameChangeError }}
+            </p>
+            <div class="beaver-modal-actions">
+              <button
+                type="submit"
+                class="beaver-send-btn"
+                :disabled="nicknameChangePending || nicknameEditDraft.trim().length === 0"
+              >
+                変更
+              </button>
+              <button type="button" class="beaver-secondary-btn" @click="closeNicknameModal">
+                キャンセル
+              </button>
+            </div>
+          </form>
         </section>
       </div>
     </div>

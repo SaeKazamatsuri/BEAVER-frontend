@@ -143,6 +143,11 @@
   font-size: 1.2rem;
 }
 
+.beaver-nickname-form {
+  display: grid;
+  gap: 10px;
+}
+
 .beaver-generated-list {
   display: grid;
   gap: 10px;
@@ -195,8 +200,14 @@
   background: #fff;
   color: var(--color-text);
   min-width: 40px;
-  height: 36px;
+  min-height: 36px;
+  padding: 8px 12px;
   cursor: pointer;
+}
+
+.beaver-secondary-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
 }
 
 .beaver-rating-buttons button.is-active {
@@ -210,6 +221,19 @@
   gap: 10px;
   justify-content: flex-end;
   margin-top: 16px;
+}
+
+.beaver-question-edit-textarea {
+  width: 100%;
+  min-height: 140px;
+  resize: vertical;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  padding: 12px;
+  font: inherit;
+  line-height: 1.6;
+  background: #fff;
+  color: var(--color-text);
 }
 
 * {

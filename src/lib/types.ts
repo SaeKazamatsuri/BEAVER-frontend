@@ -98,6 +98,7 @@ export interface GenerateQuestionsResponse {
 export interface SelectQuestionPayload {
   session: string;
   questionId: number;
+  text: string;
 }
 
 export interface RateQuestionsPayload {
@@ -108,6 +109,17 @@ export interface RateQuestionsPayload {
     questionId: number;
     rating: number;
   }>;
+}
+
+export type UserQuestionInteractionAction =
+  | "no_suitable_question"
+  | "question_cancelled";
+
+export interface LogUserQuestionInteractionPayload {
+  session: string;
+  generationId: string;
+  questionId: number | null;
+  action: UserQuestionInteractionAction;
 }
 
 // --- リアクション種別 ---
