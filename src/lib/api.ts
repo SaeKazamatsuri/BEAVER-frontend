@@ -2,11 +2,23 @@ import type {
   BootstrapResponse,
   CommentItem,
   CreateCommentPayload,
+  GenerateQuestionsResponse,
+  MeResponse,
+  RateQuestionsPayload,
+  SaveNotePayload,
+  SelectQuestionPayload,
   UserActionLogPayload,
+  UserNoteResponse,
 } from "./types";
-import { isBootstrapResponse, isCommentItem, isErrorResponse } from "./types";
+import {
+  isBootstrapResponse,
+  isCommentItem,
+  isErrorResponse,
+  isGenerateQuestionsResponse,
+  isMeResponse,
+  isUserNoteResponse,
+} from "./types";
 
-// 本番: 絶対URL、開発: 空文字（Viteプロキシ経由の相対パスを使用）
 const DEFAULT_API_BASE_URL = import.meta.env.DEV
   ? ""
   : "https://api.beaver.works";
@@ -30,13 +42,10 @@ function buildApiUrl(path: string): URL {
 async function parseErrorMessage(response: Response): Promise<string> {
   try {
     const data: unknown = await response.json();
-    if (isErrorResponse(data)) {
-      return data.error;
-    }
+    if (isErrorResponse(data)) return data.error;
   } catch {
     return `${response.status} ${response.statusText}`;
   }
-
   return `${response.status} ${response.statusText}`;
 }
 
@@ -46,71 +55,74 @@ export function resolveApiUrl(path: string): string {
 
 export function buildWsUrl(
   session: string,
-  name?: string,
-  realName?: string,
   connectionId?: string,
   clientSessionId?: string,
 ): string {
   const url = new URL(WS_BASE_URL);
   url.searchParams.set("session", session);
-  if (name) url.searchParams.set("name", name);
-  if (realName) url.searchParams.set("realName", realName);
   if (connectionId) url.searchParams.set("connectionId", connectionId);
   if (clientSessionId) url.searchParams.set("clientSessionId", clientSessionId);
   return url.toString();
 }
 
-// Bootstrap API: コメント・スタンプ・質問・参加者を一括取得
-export async function fetchBootstrap(
-  rawSession: string,
-  clientSessionId: string,
-  name?: string,
-  realName?: string,
-): Promise<BootstrapResponse> {
-  const url = buildApiUrl("/api/bootstrap");
-  if (rawSession.trim().length > 0) {
-    url.searchParams.set("session", rawSession);
-  }
-  if (clientSessionId.trim().length > 0) {
-    url.searchParams.set("clientSessionId", clientSessionId);
-  }
-  if (name) url.searchParams.set("name", name);
-  if (realName) url.searchParams.set("realName", realName);
+export function buildGoogleLoginUrl(returnTo: string): string {
+  const url = buildApiUrl("/auth/google/start");
+  url.searchParams.set("returnTo", returnTo);
+  return url.toString();
+}
 
-  const response = await fetch(url);
-  if (!response.ok) {
-    throw new Error(await parseErrorMessage(response));
-  }
-
+export async function fetchMe(): Promise<MeResponse> {
+  const response = await fetch(buildApiUrl("/api/me"), {
+    credentials: "include",
+  });
+  if (!response.ok) throw new Error(await parseErrorMessage(response));
   const data: unknown = await response.json();
-  if (!isBootstrapResponse(data)) {
-    throw new Error("Invalid bootstrap response");
-  }
-
+  if (!isMeResponse(data)) throw new Error("Invalid me response");
   return data;
 }
 
-// コメント投稿 API
+export async function updateProfile(nickname: string): Promise<MeResponse> {
+  const response = await fetch(buildApiUrl("/api/profile"), {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ nickname }),
+  });
+  if (!response.ok) throw new Error(await parseErrorMessage(response));
+  const data: unknown = await response.json();
+  if (!isMeResponse(data)) throw new Error("Invalid profile response");
+  return data;
+}
+
+export async function fetchBootstrap(
+  rawSession: string,
+  clientSessionId: string,
+): Promise<BootstrapResponse> {
+  const url = buildApiUrl("/api/bootstrap");
+  if (rawSession.trim().length > 0) url.searchParams.set("session", rawSession);
+  if (clientSessionId.trim().length > 0) {
+    url.searchParams.set("clientSessionId", clientSessionId);
+  }
+
+  const response = await fetch(url, { credentials: "include" });
+  if (!response.ok) throw new Error(await parseErrorMessage(response));
+  const data: unknown = await response.json();
+  if (!isBootstrapResponse(data)) throw new Error("Invalid bootstrap response");
+  return data;
+}
+
 export async function postComment(
   payload: CreateCommentPayload,
 ): Promise<CommentItem> {
   const response = await fetch(buildApiUrl("/api/comments"), {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-    },
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
-
-  if (!response.ok) {
-    throw new Error(await parseErrorMessage(response));
-  }
-
+  if (!response.ok) throw new Error(await parseErrorMessage(response));
   const data: unknown = await response.json();
-  if (!isCommentItem(data)) {
-    throw new Error("Invalid comment response");
-  }
-
+  if (!isCommentItem(data)) throw new Error("Invalid comment response");
   return data;
 }
 
@@ -119,44 +131,30 @@ export async function postUserActionLog(
 ): Promise<void> {
   const response = await fetch(buildApiUrl("/api/user-action-logs"), {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-    },
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
-
-  if (!response.ok) {
-    throw new Error(await parseErrorMessage(response));
-  }
+  if (!response.ok) throw new Error(await parseErrorMessage(response));
 }
 
-// リアクショントグル API
 export async function toggleReaction(payload: {
   session: string;
   commentId: number;
   reactionKey: string;
-  name: string;
-  realName: string;
 }): Promise<unknown> {
   const response = await fetch(buildApiUrl("/api/comment-reactions/toggle"), {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-    },
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
-
-  if (!response.ok) {
-    throw new Error(await parseErrorMessage(response));
-  }
-
+  if (!response.ok) throw new Error(await parseErrorMessage(response));
   return response.json();
 }
 
 export interface DisconnectPresencePayload {
   session: string;
-  name: string;
-  realName: string;
   connectionId: string;
 }
 
@@ -164,19 +162,80 @@ export function disconnectPresence(payload: DisconnectPresencePayload): void {
   const url = resolveApiUrl("/api/presence/disconnect");
   const body = JSON.stringify(payload);
 
-  if (typeof navigator.sendBeacon === "function") {
-    const beaconBody = new Blob([body], { type: "application/json" });
-    if (navigator.sendBeacon(url, beaconBody)) {
-      return;
-    }
-  }
-
-  void fetch(buildApiUrl("/api/presence/disconnect"), {
+  void fetch(url, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-    },
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
     body,
     keepalive: true,
   }).catch(() => undefined);
+}
+
+export async function fetchUserNote(session: string): Promise<UserNoteResponse> {
+  const url = buildApiUrl("/api/user-note");
+  url.searchParams.set("session", session);
+  const response = await fetch(url, { credentials: "include" });
+  if (!response.ok) throw new Error(await parseErrorMessage(response));
+  const data: unknown = await response.json();
+  if (!isUserNoteResponse(data)) throw new Error("Invalid note response");
+  return data;
+}
+
+export async function saveUserNote(
+  payload: SaveNotePayload,
+): Promise<UserNoteResponse> {
+  const response = await fetch(buildApiUrl("/api/user-note"), {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) throw new Error(await parseErrorMessage(response));
+  const data: unknown = await response.json();
+  if (!isUserNoteResponse(data)) throw new Error("Invalid note response");
+  return data;
+}
+
+export async function generateQuestions(
+  session: string,
+): Promise<GenerateQuestionsResponse> {
+  const response = await fetch(buildApiUrl("/api/user-questions/generate"), {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ session }),
+  });
+  if (!response.ok) throw new Error(await parseErrorMessage(response));
+  const data: unknown = await response.json();
+  if (!isGenerateQuestionsResponse(data)) {
+    throw new Error("Invalid question generation response");
+  }
+  return data;
+}
+
+export async function selectQuestion(
+  payload: SelectQuestionPayload,
+): Promise<CommentItem> {
+  const response = await fetch(buildApiUrl("/api/user-questions/select"), {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) throw new Error(await parseErrorMessage(response));
+  const data: unknown = await response.json();
+  if (!isCommentItem(data)) throw new Error("Invalid selected question response");
+  return data;
+}
+
+export async function rateQuestions(
+  payload: RateQuestionsPayload,
+): Promise<void> {
+  const response = await fetch(buildApiUrl("/api/user-questions/ratings"), {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) throw new Error(await parseErrorMessage(response));
 }

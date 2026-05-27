@@ -11,17 +11,27 @@ import {
 import logoUrl from "./assets/BEAVERlogo.png";
 import {
   buildWsUrl,
+  buildGoogleLoginUrl,
   disconnectPresence,
   fetchBootstrap,
+  fetchMe,
+  fetchUserNote,
+  generateQuestions,
   postComment,
   postUserActionLog,
+  rateQuestions,
   resolveApiUrl,
+  saveUserNote,
+  selectQuestion,
   toggleReaction,
+  updateProfile,
 } from "./lib/api";
 import type {
+  AuthenticatedUser,
   BootstrapResponse,
   CommentItem,
   CreateCommentPayload,
+  UserGeneratedQuestionItem,
   ParticipantItem,
   QuestionItem,
   ReactionType,
@@ -33,7 +43,6 @@ import { Icon } from "@iconify/vue";
 
 // コンポーネントのインポート
 import CommentInput from "./components/CommentInput.vue";
-import IdentityScreen from "./components/IdentityScreen.vue";
 import LoadingScreen from "./components/LoadingScreen.vue";
 import MemberList from "./components/MemberList.vue";
 import MessageList from "./components/MessageList.vue";
@@ -43,8 +52,6 @@ import StampPanel from "./components/StampPanel.vue";
 // Template logic moved to TemplateButtons.vue directly
 
 const STORAGE_KEYS = {
-  username: "beaver.frontend.username",
-  realName: "beaver.frontend.realName",
   serverSessionId: "beaver.frontend.serverSessionId",
 } as const;
 
@@ -58,6 +65,10 @@ const clientSessionId = createClientSessionId();
 
 const username = ref("");
 const realName = ref("");
+const currentUser = ref<AuthenticatedUser | null>(null);
+const nicknameDraft = ref("");
+const authPending = ref(true);
+const authError = ref("");
 const sessionName = ref(readSessionQuery() || "default");
 const serverSessionId = ref("");
 const ready = ref(false);
@@ -66,6 +77,16 @@ const loadError = ref("");
 const submitPending = ref(false);
 const cooldownActive = ref(false);
 const cooldownRemaining = ref(0);
+const activeMainTab = ref<"chat" | "note">("chat");
+const userNote = ref("");
+const noteLoaded = ref(false);
+const noteSaveStatus = ref<"idle" | "saving" | "saved" | "error">("idle");
+const questionGenerationPending = ref(false);
+const generatedQuestions = ref<UserGeneratedQuestionItem[]>([]);
+const activeGenerationId = ref("");
+const questionModalMode = ref<"hidden" | "select" | "rate">("hidden");
+const selectedQuestionId = ref<number | null>(null);
+const questionRatings = ref<Record<number, number>>({});
 
 // コンポーネントref（スクロール操作に使用）
 const messageListRef = ref<InstanceType<typeof MessageList> | null>(null);
@@ -84,6 +105,7 @@ let hasLoggedStampVisibilityInitialization = false;
 let activePresenceConnectionId: string | null = null;
 let lastDisconnectConnectionId: string | null = null;
 let heartbeatIntervalId: number | null = null;
+let noteSaveTimeoutId: number | null = null;
 let lastLoggedVisibilityState: "visible" | "hidden" | null = null;
 let readCheckpointScheduled = false;
 let lastReadCheckpointCommentId = 0;
@@ -126,42 +148,63 @@ function readSessionQuery(): string {
 
 // === LocalStorage ===
 
-function clearStoredIdentity(): void {
-  localStorage.removeItem(STORAGE_KEYS.username);
-  localStorage.removeItem(STORAGE_KEYS.realName);
-  localStorage.removeItem(STORAGE_KEYS.serverSessionId);
-  hasLoggedSessionReady = false;
-  hasLoggedStampVisibilityInitialization = false;
-  lastLoggedVisibilityState = null;
-  stopSessionHeartbeat();
-}
-
 function restoreStoredIdentity(): void {
-  const storedName = localStorage.getItem(STORAGE_KEYS.username)?.trim() ?? "";
-  const storedRealName =
-    localStorage.getItem(STORAGE_KEYS.realName)?.trim() ?? "";
-
-  if (storedName.length === 0 || storedRealName.length === 0) {
-    clearStoredIdentity();
-    username.value = "";
-    realName.value = "";
-    ready.value = false;
-    return;
-  }
-
-  username.value = storedName;
-  realName.value = storedRealName;
-  ready.value = true;
-  hasLoggedStampVisibilityInitialization = false;
-}
-
-function persistIdentity(): void {
-  localStorage.setItem(STORAGE_KEYS.username, username.value);
-  localStorage.setItem(STORAGE_KEYS.realName, realName.value);
+  ready.value =
+    currentUser.value !== null &&
+    currentUser.value.nickname !== null &&
+    currentUser.value.nickname.trim().length > 0;
 }
 
 function persistServerSessionId(): void {
   localStorage.setItem(STORAGE_KEYS.serverSessionId, serverSessionId.value);
+}
+
+function applyAuthenticatedUser(user: AuthenticatedUser): void {
+  currentUser.value = user;
+  username.value = user.nickname ?? user.name;
+  realName.value = user.email;
+  nicknameDraft.value = user.nickname ?? "";
+  ready.value = user.nickname !== null && user.nickname.trim().length > 0;
+}
+
+async function loadCurrentUser(): Promise<void> {
+  authPending.value = true;
+  authError.value = "";
+  try {
+    const response = await fetchMe();
+    applyAuthenticatedUser(response.user);
+  } catch {
+    currentUser.value = null;
+    ready.value = false;
+  } finally {
+    authPending.value = false;
+  }
+}
+
+function startGoogleLogin(): void {
+  window.location.href = buildGoogleLoginUrl(window.location.href);
+}
+
+async function saveNickname(): Promise<void> {
+  const nickname = nicknameDraft.value.trim();
+  if (nickname.length === 0) {
+    authError.value = "ニックネームを入力してください。";
+    return;
+  }
+  authPending.value = true;
+  authError.value = "";
+  try {
+    const response = await updateProfile(nickname);
+    applyAuthenticatedUser(response.user);
+    invalidateBootstrapResponses();
+    connectWebSocket({ refreshBootstrapOnOpen: true });
+    void loadUserNote();
+  } catch (error) {
+    authError.value =
+      error instanceof Error ? error.message : "プロフィール更新に失敗しました。";
+  } finally {
+    authPending.value = false;
+  }
 }
 
 function invalidateBootstrapResponses(): void {
@@ -290,27 +333,17 @@ function createClientSessionId(): string {
 
 function buildDisconnectPresencePayload(): {
   session: string;
-  name: string;
-  realName: string;
   connectionId: string;
 } | null {
   if (!ready.value) return null;
 
   const connectionId = activePresenceConnectionId;
-  const name = username.value.trim();
-  const actualName = realName.value.trim();
-  if (
-    connectionId === null ||
-    name.length === 0 ||
-    actualName.length === 0
-  ) {
+  if (connectionId === null) {
     return null;
   }
 
   return {
     session: sessionName.value,
-    name,
-    realName: actualName,
     connectionId,
   };
 }
@@ -369,8 +402,6 @@ function connectWebSocket(
   const ws = new WebSocket(
     buildWsUrl(
       sessionName.value,
-      username.value || undefined,
-      realName.value || undefined,
       connectionId,
       clientSessionId,
     ),
@@ -549,8 +580,6 @@ async function loadBootstrap(): Promise<void> {
     const response: BootstrapResponse = await fetchBootstrap(
       sessionName.value,
       clientSessionId,
-      ready.value ? username.value : undefined,
-      ready.value ? realName.value : undefined,
     );
     if (requestId !== latestBootstrapRequestId) return;
     applyBootstrapResponse(response);
@@ -565,6 +594,125 @@ async function loadBootstrap(): Promise<void> {
   } finally {
     pendingBootstrapRequests = Math.max(0, pendingBootstrapRequests - 1);
     bootstrapPending.value = pendingBootstrapRequests > 0;
+  }
+}
+
+async function loadUserNote(): Promise<void> {
+  if (!ready.value) return;
+  try {
+    const response = await fetchUserNote(sessionName.value);
+    userNote.value = response.text;
+    noteLoaded.value = true;
+    noteSaveStatus.value = "idle";
+  } catch {
+    noteSaveStatus.value = "error";
+  }
+}
+
+function scheduleNoteSave(): void {
+  if (!ready.value || !noteLoaded.value) return;
+  if (noteSaveTimeoutId !== null) {
+    window.clearTimeout(noteSaveTimeoutId);
+  }
+  noteSaveStatus.value = "saving";
+  noteSaveTimeoutId = window.setTimeout(() => {
+    noteSaveTimeoutId = null;
+    void persistUserNote();
+  }, 700);
+}
+
+async function persistUserNote(): Promise<void> {
+  if (!ready.value) return;
+  noteSaveStatus.value = "saving";
+  try {
+    await saveUserNote({
+      session: sessionName.value,
+      text: userNote.value,
+    });
+    noteSaveStatus.value = "saved";
+  } catch {
+    noteSaveStatus.value = "error";
+  }
+}
+
+function questionStyleLabel(style: UserGeneratedQuestionItem["style"]): string {
+  switch (style) {
+    case "deep_dive":
+      return "深掘り";
+    case "summary":
+      return "整理";
+    case "participation":
+      return "対話促進";
+  }
+}
+
+async function handleGenerateQuestions(): Promise<void> {
+  if (!ready.value || questionGenerationPending.value) return;
+  if (noteSaveTimeoutId !== null) {
+    window.clearTimeout(noteSaveTimeoutId);
+    noteSaveTimeoutId = null;
+    await persistUserNote();
+  }
+  questionGenerationPending.value = true;
+  try {
+    const response = await generateQuestions(sessionName.value);
+    activeGenerationId.value = response.generationId;
+    generatedQuestions.value = [...response.questions];
+    selectedQuestionId.value = null;
+    questionRatings.value = {};
+    questionModalMode.value = "select";
+  } catch (error) {
+    window.alert(
+      error instanceof Error ? error.message : "質問生成に失敗しました。",
+    );
+  } finally {
+    questionGenerationPending.value = false;
+  }
+}
+
+async function handleSelectGeneratedQuestion(questionId: number): Promise<void> {
+  if (!ready.value || submitPending.value) return;
+  try {
+    selectedQuestionId.value = questionId;
+    const created = await selectQuestion({
+      session: sessionName.value,
+      questionId,
+    });
+    appendMessage(created);
+    questionModalMode.value = "rate";
+  } catch (error) {
+    window.alert(
+      error instanceof Error ? error.message : "質問送信に失敗しました。",
+    );
+  }
+}
+
+function setQuestionRating(questionId: number, rating: number): void {
+  questionRatings.value = {
+    ...questionRatings.value,
+    [questionId]: rating,
+  };
+}
+
+async function submitQuestionRatings(skipped: boolean): Promise<void> {
+  if (activeGenerationId.value.length === 0) return;
+  try {
+    await rateQuestions({
+      session: sessionName.value,
+      generationId: activeGenerationId.value,
+      skipped,
+      ratings: skipped
+        ? []
+        : generatedQuestions.value
+            .map((question) => ({
+              questionId: question.id,
+              rating: questionRatings.value[question.id] ?? 0,
+            }))
+            .filter((item) => item.rating >= 1 && item.rating <= 5),
+    });
+    questionModalMode.value = "hidden";
+  } catch (error) {
+    window.alert(error instanceof Error ? error.message : "評価保存に失敗しました。");
   }
 }
 
@@ -763,8 +911,6 @@ async function handleToggleReaction(
       session: sessionName.value,
       commentId,
       reactionKey,
-      name: username.value,
-      realName: realName.value,
     });
   } catch (err) {
     console.error("Failed to toggle reaction:", err);
@@ -956,18 +1102,6 @@ async function sendStamp(stampName: string): Promise<void> {
   }
 }
 
-// === 名前入力（IdentityScreen から受け取る）===
-
-function handleSaveName(displayName: string, actualName: string): void {
-  username.value = displayName;
-  realName.value = actualName;
-  ready.value = true;
-  hasLoggedStampVisibilityInitialization = false;
-  persistIdentity();
-  invalidateBootstrapResponses();
-  connectWebSocket({ refreshBootstrapOnOpen: true });
-}
-
 // === ライフサイクル ===
 
 watch(ready, async (value) => {
@@ -981,6 +1115,7 @@ watch(ready, async (value) => {
   if (latestQuestion.value !== null) {
     logQuestionPresented(latestQuestion.value);
   }
+  void loadUserNote();
   await nextTick();
   void scrollToBottom();
 });
@@ -1005,6 +1140,10 @@ watch(messages, () => {
   scheduleReadCheckpointEvaluation();
 });
 
+watch(userNote, () => {
+  scheduleNoteSave();
+});
+
 onMounted(() => {
   syncAppViewportHeight();
   window.addEventListener("resize", syncAppViewportHeight);
@@ -1013,11 +1152,15 @@ onMounted(() => {
   document.addEventListener("visibilitychange", handleVisibilityChange);
   window.addEventListener("pagehide", handlePageExit);
   window.addEventListener("beforeunload", handlePageExit);
-  restoreStoredIdentity();
-  if (ready.value) {
-    connectWebSocket();
-  }
-  void loadBootstrap();
+  void (async () => {
+    await loadCurrentUser();
+    restoreStoredIdentity();
+    if (ready.value) {
+      connectWebSocket();
+      void loadBootstrap();
+      void loadUserNote();
+    }
+  })();
 });
 
 onBeforeUnmount(() => {
@@ -1034,6 +1177,10 @@ onBeforeUnmount(() => {
   }
   document.documentElement.style.removeProperty(APP_VIEWPORT_HEIGHT_CSS_VAR);
   clearCooldownInterval();
+  if (noteSaveTimeoutId !== null) {
+    window.clearTimeout(noteSaveTimeoutId);
+    noteSaveTimeoutId = null;
+  }
   stopSessionHeartbeat();
   clearStampRemovalTimeouts();
   activeStamps.value = [];
@@ -1045,24 +1192,43 @@ onBeforeUnmount(() => {
   <div class="beaver-root">
     <!-- ロード中 / エラー画面 -->
     <LoadingScreen
-      v-if="bootstrapPending && !hasBootstrapped"
+      v-if="authPending"
       :logo-url="logoUrl"
       :load-error="''"
-      @retry="loadBootstrap"
+      @retry="loadCurrentUser"
     />
     <LoadingScreen
-      v-else-if="loadError.length > 0 && !hasBootstrapped"
+      v-else-if="loadError.length > 0 && !hasBootstrapped && ready"
       :logo-url="logoUrl"
       :load-error="loadError"
       @retry="loadBootstrap"
     />
 
-    <!-- 名前入力画面 -->
-    <IdentityScreen
-      v-else-if="!ready"
-      :logo-url="logoUrl"
-      @save="handleSaveName"
-    />
+    <section v-else-if="currentUser === null" class="beaver-auth-screen">
+      <img :src="logoUrl" alt="BEAVER" class="beaver-auth-logo" />
+      <h1>BEAVER</h1>
+      <p>shonan-it.ac.jp の Google アカウントでログインしてください。</p>
+      <button type="button" class="beaver-send-btn" @click="startGoogleLogin">
+        Googleでログイン
+      </button>
+    </section>
+
+    <section v-else-if="!ready" class="beaver-auth-screen">
+      <img :src="logoUrl" alt="BEAVER" class="beaver-auth-logo" />
+      <h1>ニックネーム登録</h1>
+      <p>コメントやメンバー一覧に表示する名前です。後から変更できます。</p>
+      <form class="beaver-auth-form" @submit.prevent="saveNickname">
+        <input
+          v-model.trim="nicknameDraft"
+          class="beaver-auth-input"
+          type="text"
+          maxlength="32"
+          placeholder="ニックネーム"
+        />
+        <button type="submit" class="beaver-send-btn">開始</button>
+      </form>
+      <p v-if="authError.length > 0" class="beaver-auth-error">{{ authError }}</p>
+    </section>
 
     <!-- メイン画面 -->
     <div v-else class="beaver-app">
@@ -1092,8 +1258,27 @@ onBeforeUnmount(() => {
 
       <!-- 中ペイン: メッセージ一覧 + 入力エリア -->
       <main class="beaver-main">
-        <!-- メッセージ一覧 -->
+        <div class="beaver-main-tabs">
+          <button
+            type="button"
+            class="beaver-main-tab"
+            :class="{ 'is-active': activeMainTab === 'chat' }"
+            @click="activeMainTab = 'chat'"
+          >
+            チャット
+          </button>
+          <button
+            type="button"
+            class="beaver-main-tab"
+            :class="{ 'is-active': activeMainTab === 'note' }"
+            @click="activeMainTab = 'note'"
+          >
+            メモ
+          </button>
+        </div>
+
         <MessageList
+          v-if="activeMainTab === 'chat'"
           ref="messageListRef"
           :messages="messages"
           :load-error="loadError"
@@ -1101,6 +1286,35 @@ onBeforeUnmount(() => {
           :resolve-stamp-path="resolveStampPath"
           @toggle-reaction="handleToggleReaction"
         />
+
+        <section v-else class="beaver-note-panel">
+          <div class="beaver-note-toolbar">
+            <span class="beaver-note-status">
+              {{
+                noteSaveStatus === 'saving'
+                  ? '保存中'
+                  : noteSaveStatus === 'saved'
+                    ? '保存済み'
+                    : noteSaveStatus === 'error'
+                      ? '保存失敗'
+                      : ''
+              }}
+            </span>
+            <button
+              type="button"
+              class="beaver-send-btn"
+              :disabled="questionGenerationPending || userNote.trim().length === 0"
+              @click="handleGenerateQuestions"
+            >
+              {{ questionGenerationPending ? '生成中' : '質問生成' }}
+            </button>
+          </div>
+          <textarea
+            v-model="userNote"
+            class="beaver-note-textarea"
+            placeholder="議論で気になった点、聞きたいこと、整理したいことを自由にメモ"
+          />
+        </section>
 
         <!-- コメント入力エリア（定型文と質問が上、入力欄が下） -->
         <CommentInput
@@ -1155,6 +1369,63 @@ onBeforeUnmount(() => {
             <span class="animated-stamp-sender">{{ stamp.name }}</span>
           </div>
         </transition-group>
+      </div>
+
+      <div v-if="questionModalMode !== 'hidden'" class="beaver-modal-backdrop">
+        <section class="beaver-question-modal">
+          <template v-if="questionModalMode === 'select'">
+            <h2>質問を選択</h2>
+            <div class="beaver-generated-list">
+              <button
+                v-for="question in generatedQuestions"
+                :key="question.id"
+                type="button"
+                class="beaver-generated-question"
+                @click="handleSelectGeneratedQuestion(question.id)"
+              >
+                <span>{{ questionStyleLabel(question.style) }}</span>
+                {{ question.text }}
+              </button>
+            </div>
+          </template>
+          <template v-else>
+            <h2>質問を評価</h2>
+            <p class="beaver-rating-help">
+              評価すると、次回以降の質問があなたの好みに近づきます。
+            </p>
+            <div class="beaver-generated-list">
+              <div
+                v-for="question in generatedQuestions"
+                :key="question.id"
+                class="beaver-rating-row"
+              >
+                <p>
+                  <span>{{ questionStyleLabel(question.style) }}</span>
+                  {{ question.text }}
+                </p>
+                <div class="beaver-rating-buttons">
+                  <button
+                    v-for="rating in [1, 2, 3, 4, 5]"
+                    :key="rating"
+                    type="button"
+                    :class="{ 'is-active': questionRatings[question.id] === rating }"
+                    @click="setQuestionRating(question.id, rating)"
+                  >
+                    {{ rating }}
+                  </button>
+                </div>
+              </div>
+            </div>
+            <div class="beaver-modal-actions">
+              <button type="button" class="beaver-send-btn" @click="submitQuestionRatings(false)">
+                評価を保存
+              </button>
+              <button type="button" class="beaver-secondary-btn" @click="submitQuestionRatings(true)">
+                スキップ
+              </button>
+            </div>
+          </template>
+        </section>
       </div>
     </div>
   </div>

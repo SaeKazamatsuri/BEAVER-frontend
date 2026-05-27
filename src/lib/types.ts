@@ -53,6 +53,63 @@ export interface ParticipantItem {
   connectionCount: number;
 }
 
+export interface AuthenticatedUser {
+  id: number;
+  googleSub: string;
+  email: string;
+  name: string;
+  nickname: string | null;
+}
+
+export interface MeResponse {
+  user: AuthenticatedUser;
+  profileComplete: boolean;
+}
+
+export interface UserNoteResponse {
+  session: string;
+  text: string;
+  updatedAt: string | null;
+}
+
+export interface SaveNotePayload {
+  session: string;
+  text: string;
+}
+
+export type GeneratedQuestionStyle = "deep_dive" | "summary" | "participation";
+
+export interface UserGeneratedQuestionItem {
+  id: number;
+  session: string;
+  generationId: string;
+  style: GeneratedQuestionStyle;
+  text: string;
+  selected: boolean;
+  selectedCommentId: number | null;
+  createdAt: string;
+}
+
+export interface GenerateQuestionsResponse {
+  generationId: string;
+  questions: UserGeneratedQuestionItem[];
+}
+
+export interface SelectQuestionPayload {
+  session: string;
+  questionId: number;
+}
+
+export interface RateQuestionsPayload {
+  session: string;
+  generationId: string;
+  skipped: boolean;
+  ratings: Array<{
+    questionId: number;
+    rating: number;
+  }>;
+}
+
 // --- リアクション種別 ---
 
 export interface ReactionType {
@@ -226,6 +283,10 @@ function isNullableString(value: unknown): value is string | null {
   return value === null || typeof value === "string";
 }
 
+function isNullableNumber(value: unknown): value is number | null {
+  return value === null || typeof value === "number";
+}
+
 function isCommentSource(value: unknown): value is CommentSource {
   return (
     value === "textbox" ||
@@ -294,6 +355,69 @@ export function isParticipantItem(value: unknown): value is ParticipantItem {
     typeof value.name === "string" &&
     typeof value.realName === "string" &&
     typeof value.connectionCount === "number"
+  );
+}
+
+function isAuthenticatedUser(value: unknown): value is AuthenticatedUser {
+  return (
+    isRecord(value) &&
+    typeof value.id === "number" &&
+    typeof value.googleSub === "string" &&
+    typeof value.email === "string" &&
+    typeof value.name === "string" &&
+    isNullableString(value.nickname)
+  );
+}
+
+export function isMeResponse(value: unknown): value is MeResponse {
+  return (
+    isRecord(value) &&
+    isAuthenticatedUser(value.user) &&
+    typeof value.profileComplete === "boolean"
+  );
+}
+
+export function isUserNoteResponse(value: unknown): value is UserNoteResponse {
+  return (
+    isRecord(value) &&
+    typeof value.session === "string" &&
+    typeof value.text === "string" &&
+    (value.updatedAt === undefined ||
+      value.updatedAt === null ||
+      typeof value.updatedAt === "string")
+  );
+}
+
+function isGeneratedQuestionStyle(
+  value: unknown,
+): value is GeneratedQuestionStyle {
+  return value === "deep_dive" || value === "summary" || value === "participation";
+}
+
+function isUserGeneratedQuestionItem(
+  value: unknown,
+): value is UserGeneratedQuestionItem {
+  return (
+    isRecord(value) &&
+    typeof value.id === "number" &&
+    typeof value.session === "string" &&
+    typeof value.generationId === "string" &&
+    isGeneratedQuestionStyle(value.style) &&
+    typeof value.text === "string" &&
+    typeof value.selected === "boolean" &&
+    isNullableNumber(value.selectedCommentId) &&
+    typeof value.createdAt === "string"
+  );
+}
+
+export function isGenerateQuestionsResponse(
+  value: unknown,
+): value is GenerateQuestionsResponse {
+  return (
+    isRecord(value) &&
+    typeof value.generationId === "string" &&
+    Array.isArray(value.questions) &&
+    value.questions.every(isUserGeneratedQuestionItem)
   );
 }
 
