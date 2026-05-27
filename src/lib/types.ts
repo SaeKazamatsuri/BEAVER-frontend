@@ -4,6 +4,7 @@ export type CommentSource =
   | "textbox"
   | "template"
   | "ai_question"
+  | "ai_question_edited"
   | "stamp"
   | "legacy_unknown";
 
@@ -304,6 +305,7 @@ function isCommentSource(value: unknown): value is CommentSource {
     value === "textbox" ||
     value === "template" ||
     value === "ai_question" ||
+    value === "ai_question_edited" ||
     value === "stamp" ||
     value === "legacy_unknown"
   );

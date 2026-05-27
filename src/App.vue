@@ -145,6 +145,16 @@ const canMutate = computed<boolean>(
   () => ready.value && !readonlyMode.value && currentUser.value !== null,
 );
 
+const visibleParticipants = computed<ParticipantItem[]>(() => {
+  if (!readonlyMode.value) return participants.value;
+
+  return participants.value.filter(
+    (participant) =>
+      participant.name !== readonlyIdentity.name ||
+      participant.realName !== readonlyIdentity.realName,
+  );
+});
+
 const APP_VIEWPORT_HEIGHT_CSS_VAR = "--app-viewport-height";
 
 // 受信済みメッセージのIDを管理し、重複処理を防ぐ
@@ -259,7 +269,9 @@ async function saveNickname(): Promise<void> {
     void loadUserNote();
   } catch (error) {
     authError.value =
-      error instanceof Error ? error.message : "プロフィール更新に失敗しました。";
+      error instanceof Error
+        ? error.message
+        : "プロフィール更新に失敗しました。";
   } finally {
     authPending.value = false;
   }
@@ -293,7 +305,9 @@ async function saveNicknameChange(): Promise<void> {
     nicknameModalVisible.value = false;
   } catch (error) {
     nicknameChangeError.value =
-      error instanceof Error ? error.message : "プロフィール更新に失敗しました。";
+      error instanceof Error
+        ? error.message
+        : "プロフィール更新に失敗しました。";
   } finally {
     nicknameChangePending.value = false;
   }
@@ -311,7 +325,9 @@ function currentVisibilityState(): "visible" | "hidden" {
 function trackUserAction(payload: UserActionLogEventPayload): void {
   if (!ready.value) return;
 
-  const name = readonlyMode.value ? readonlyIdentity.name : username.value.trim();
+  const name = readonlyMode.value
+    ? readonlyIdentity.name
+    : username.value.trim();
   const actualName = readonlyMode.value
     ? readonlyIdentity.realName
     : realName.value.trim();
@@ -507,11 +523,7 @@ function connectWebSocket(
           connectionId,
           clientSessionId,
         )
-      : buildWsUrl(
-          sessionName.value,
-          connectionId,
-          clientSessionId,
-        ),
+      : buildWsUrl(sessionName.value, connectionId, clientSessionId),
   );
 
   ws.onopen = () => {
@@ -563,7 +575,10 @@ function connectWebSocket(
     }
     // comment.reactions.updated: リアクション更新
     else if (parsed.type === "comment.reactions.updated") {
-      updateCommentReactions(parsed.payload.commentId, parsed.payload.reactions);
+      updateCommentReactions(
+        parsed.payload.commentId,
+        parsed.payload.reactions,
+      );
     }
   };
 
@@ -603,7 +618,9 @@ function updateCommentReactions(
   commentId: number,
   reactions: CommentItem["reactions"],
 ): void {
-  const existingMessage = messages.value.find((message) => message.id === commentId);
+  const existingMessage = messages.value.find(
+    (message) => message.id === commentId,
+  );
   if (existingMessage === undefined) return;
 
   messages.value = messages.value.map((message) =>
@@ -613,7 +630,10 @@ function updateCommentReactions(
   );
 }
 
-function isNewerQuestion(candidate: QuestionItem, current: QuestionItem): boolean {
+function isNewerQuestion(
+  candidate: QuestionItem,
+  current: QuestionItem,
+): boolean {
   if (candidate.id !== current.id) {
     return candidate.id > current.id;
   }
@@ -625,10 +645,7 @@ function findLatestQuestion(questions: QuestionItem[]): QuestionItem | null {
   let newestQuestion: QuestionItem | null = null;
 
   questions.forEach((question) => {
-    if (
-      newestQuestion === null ||
-      isNewerQuestion(question, newestQuestion)
-    ) {
+    if (newestQuestion === null || isNewerQuestion(question, newestQuestion)) {
       newestQuestion = question;
     }
   });
@@ -662,7 +679,7 @@ function applyBootstrapResponse(response: BootstrapResponse): void {
   }
 
   const bootstrapLatestQuestion = findLatestQuestion(
-    response.questions.filter((q) => !dismissedQuestionIds.has(q.id))
+    response.questions.filter((q) => !dismissedQuestionIds.has(q.id)),
   );
   if (bootstrapLatestQuestion !== null) {
     updateLatestQuestion(bootstrapLatestQuestion);
@@ -691,10 +708,7 @@ async function loadBootstrap(): Promise<void> {
           readonlyIdentity.realName,
           clientSessionId,
         )
-      : await fetchBootstrap(
-          sessionName.value,
-          clientSessionId,
-        );
+      : await fetchBootstrap(sessionName.value, clientSessionId);
     if (requestId !== latestBootstrapRequestId) return;
     applyBootstrapResponse(response);
     loadError.value = "";
@@ -889,7 +903,9 @@ async function submitQuestionRatings(skipped: boolean): Promise<void> {
     });
     questionModalMode.value = "hidden";
   } catch (error) {
-    window.alert(error instanceof Error ? error.message : "評価保存に失敗しました。");
+    window.alert(
+      error instanceof Error ? error.message : "評価保存に失敗しました。",
+    );
   }
 }
 
@@ -1002,7 +1018,10 @@ function evaluateReadCheckpoint(): void {
     .querySelectorAll<HTMLElement>("[data-message-id]")
     .forEach((element) => {
       const rect = element.getBoundingClientRect();
-      if (rect.bottom <= containerRect.top || rect.top >= containerRect.bottom) {
+      if (
+        rect.bottom <= containerRect.top ||
+        rect.top >= containerRect.bottom
+      ) {
         return;
       }
 
@@ -1387,7 +1406,10 @@ onBeforeUnmount(() => {
       @retry="loadBootstrap"
     />
 
-    <section v-else-if="currentUser === null && !readonlyMode" class="beaver-auth-screen">
+    <section
+      v-else-if="currentUser === null && !readonlyMode"
+      class="beaver-auth-screen"
+    >
       <img
         :src="logoUrl"
         alt="BEAVER"
@@ -1401,7 +1423,10 @@ onBeforeUnmount(() => {
       <div v-if="readonlyPasswordModalVisible" class="beaver-modal-backdrop">
         <section class="beaver-question-modal">
           <h2>閲覧モード</h2>
-          <form class="beaver-nickname-form" @submit.prevent="startReadonlyMode">
+          <form
+            class="beaver-nickname-form"
+            @submit.prevent="startReadonlyMode"
+          >
             <input
               v-model.trim="readonlyPasswordDraft"
               class="beaver-auth-input"
@@ -1420,7 +1445,11 @@ onBeforeUnmount(() => {
               >
                 開く
               </button>
-              <button type="button" class="beaver-secondary-btn" @click="closeReadonlyPasswordModal">
+              <button
+                type="button"
+                class="beaver-secondary-btn"
+                @click="closeReadonlyPasswordModal"
+              >
                 キャンセル
               </button>
             </div>
@@ -1443,7 +1472,9 @@ onBeforeUnmount(() => {
         />
         <button type="submit" class="beaver-send-btn">開始</button>
       </form>
-      <p v-if="authError.length > 0" class="beaver-auth-error">{{ authError }}</p>
+      <p v-if="authError.length > 0" class="beaver-auth-error">
+        {{ authError }}
+      </p>
     </section>
 
     <!-- メイン画面 -->
@@ -1452,12 +1483,17 @@ onBeforeUnmount(() => {
         スマホ用: 上部メンバートグルバー
         PC では非表示（CSS で制御）
       -->
-      <MobileTopBar class="mobile-only" :participants="participants" />
+      <MobileTopBar class="mobile-only" :participants="visibleParticipants" />
 
       <!-- 左ペイン: スタンプ -->
       <aside v-if="!readonlyMode" class="beaver-stamp-sidebar pc-only">
         <p class="beaver-stamp-title">
-          <Icon icon="mdi:sticker-emoji" class="mr-1" style="vertical-align: -0.125em;" /> スタンプ
+          <Icon
+            icon="mdi:sticker-emoji"
+            class="mr-1"
+            style="vertical-align: -0.125em"
+          />
+          スタンプ
         </p>
         <StampPanel
           :stamps="stamps"
@@ -1483,7 +1519,7 @@ onBeforeUnmount(() => {
           >
             チャット
           </button>
-          <button
+          <!-- <button
             v-if="!readonlyMode"
             type="button"
             class="beaver-main-tab"
@@ -1491,7 +1527,7 @@ onBeforeUnmount(() => {
             @click="activeMainTab = 'note'"
           >
             メモ
-          </button>
+          </button> -->
           <button
             v-if="!readonlyMode"
             type="button"
@@ -1517,22 +1553,24 @@ onBeforeUnmount(() => {
           <div class="beaver-note-toolbar">
             <span class="beaver-note-status">
               {{
-                noteSaveStatus === 'saving'
-                  ? '保存中'
-                  : noteSaveStatus === 'saved'
-                    ? '保存済み'
-                    : noteSaveStatus === 'error'
-                      ? '保存失敗'
-                      : ''
+                noteSaveStatus === "saving"
+                  ? "保存中"
+                  : noteSaveStatus === "saved"
+                    ? "保存済み"
+                    : noteSaveStatus === "error"
+                      ? "保存失敗"
+                      : ""
               }}
             </span>
             <button
               type="button"
               class="beaver-send-btn"
-              :disabled="questionGenerationPending || userNote.trim().length === 0"
+              :disabled="
+                questionGenerationPending || userNote.trim().length === 0
+              "
               @click="handleGenerateQuestions"
             >
-              {{ questionGenerationPending ? '生成中' : '質問生成' }}
+              {{ questionGenerationPending ? "生成中" : "質問生成" }}
             </button>
           </div>
           <textarea
@@ -1576,11 +1614,14 @@ onBeforeUnmount(() => {
         <div class="beaver-sidebar-header">
           <img :src="logoUrl" alt="BEAVER" class="beaver-sidebar-logo" />
         </div>
-        <MemberList :participants="participants" />
+        <MemberList :participants="visibleParticipants" />
       </aside>
 
       <!-- スタンプアニメーション用オーバーレイ -->
-      <div class="stamp-animation-layer" :class="{ 'is-hidden': !showStampAnimations }">
+      <div
+        class="stamp-animation-layer"
+        :class="{ 'is-hidden': !showStampAnimations }"
+      >
         <transition-group name="stamp-pop">
           <div
             v-for="stamp in activeStamps"
@@ -1598,7 +1639,10 @@ onBeforeUnmount(() => {
         </transition-group>
       </div>
 
-      <div v-if="questionModalMode !== 'hidden' && !readonlyMode" class="beaver-modal-backdrop">
+      <div
+        v-if="questionModalMode !== 'hidden' && !readonlyMode"
+        class="beaver-modal-backdrop"
+      >
         <section class="beaver-question-modal">
           <template v-if="questionModalMode === 'select'">
             <h2>質問を選択</h2>
@@ -1615,7 +1659,11 @@ onBeforeUnmount(() => {
               </button>
             </div>
             <div class="beaver-modal-actions">
-              <button type="button" class="beaver-secondary-btn" @click="handleNoSuitableQuestion">
+              <button
+                type="button"
+                class="beaver-secondary-btn"
+                @click="handleNoSuitableQuestion"
+              >
                 ふさわしいものがない
               </button>
             </div>
@@ -1631,12 +1679,18 @@ onBeforeUnmount(() => {
               <button
                 type="button"
                 class="beaver-send-btn"
-                :disabled="submitPending || questionEditDraft.trim().length === 0"
+                :disabled="
+                  submitPending || questionEditDraft.trim().length === 0
+                "
                 @click="submitEditedGeneratedQuestion"
               >
                 送信
               </button>
-              <button type="button" class="beaver-secondary-btn" @click="cancelGeneratedQuestion">
+              <button
+                type="button"
+                class="beaver-secondary-btn"
+                @click="cancelGeneratedQuestion"
+              >
                 質問をやめる
               </button>
             </div>
@@ -1661,7 +1715,9 @@ onBeforeUnmount(() => {
                     v-for="rating in [1, 2, 3, 4, 5]"
                     :key="rating"
                     type="button"
-                    :class="{ 'is-active': questionRatings[question.id] === rating }"
+                    :class="{
+                      'is-active': questionRatings[question.id] === rating,
+                    }"
                     @click="setQuestionRating(question.id, rating)"
                   >
                     {{ rating }}
@@ -1670,10 +1726,18 @@ onBeforeUnmount(() => {
               </div>
             </div>
             <div class="beaver-modal-actions">
-              <button type="button" class="beaver-send-btn" @click="submitQuestionRatings(false)">
+              <button
+                type="button"
+                class="beaver-send-btn"
+                @click="submitQuestionRatings(false)"
+              >
                 評価を保存
               </button>
-              <button type="button" class="beaver-secondary-btn" @click="submitQuestionRatings(true)">
+              <button
+                type="button"
+                class="beaver-secondary-btn"
+                @click="submitQuestionRatings(true)"
+              >
                 スキップ
               </button>
             </div>
@@ -1681,10 +1745,16 @@ onBeforeUnmount(() => {
         </section>
       </div>
 
-      <div v-if="nicknameModalVisible && !readonlyMode" class="beaver-modal-backdrop">
+      <div
+        v-if="nicknameModalVisible && !readonlyMode"
+        class="beaver-modal-backdrop"
+      >
         <section class="beaver-question-modal">
           <h2>名前の変更</h2>
-          <form class="beaver-nickname-form" @submit.prevent="saveNicknameChange">
+          <form
+            class="beaver-nickname-form"
+            @submit.prevent="saveNicknameChange"
+          >
             <input
               v-model.trim="nicknameEditDraft"
               class="beaver-auth-input"
@@ -1699,11 +1769,17 @@ onBeforeUnmount(() => {
               <button
                 type="submit"
                 class="beaver-send-btn"
-                :disabled="nicknameChangePending || nicknameEditDraft.trim().length === 0"
+                :disabled="
+                  nicknameChangePending || nicknameEditDraft.trim().length === 0
+                "
               >
                 変更
               </button>
-              <button type="button" class="beaver-secondary-btn" @click="closeNicknameModal">
+              <button
+                type="button"
+                class="beaver-secondary-btn"
+                @click="closeNicknameModal"
+              >
                 キャンセル
               </button>
             </div>
