@@ -23,6 +23,7 @@ import {
   postClientUserActionLog,
   postComment,
   postUserActionLog,
+  postUserActionLogKeepalive,
   rateQuestions,
   resolveApiUrl,
   saveUserNote,
@@ -48,11 +49,14 @@ import { Icon } from "@iconify/vue";
 
 // コンポーネントのインポート
 import CommentInput from "./components/CommentInput.vue";
+import FeaturedComments from "./components/FeaturedComments.vue";
+import type { FeaturedCommentItem } from "./components/FeaturedComments.vue";
 import LoadingScreen from "./components/LoadingScreen.vue";
 import MemberList from "./components/MemberList.vue";
 import MessageList from "./components/MessageList.vue";
 import MobileTopBar from "./components/MobileTopBar.vue";
 import StampPanel from "./components/StampPanel.vue";
+import { useAttentionTracking } from "./composables/useAttentionTracking";
 
 // Template logic moved to TemplateButtons.vue directly
 
@@ -154,6 +158,30 @@ const visibleParticipants = computed<ParticipantItem[]>(() => {
       participant.realName !== readonlyIdentity.realName,
   );
 });
+
+// しおり = 単一リアクションのキー。注目度はこの件数で測る。
+const BOOKMARK_REACTION_KEY = "bookmark";
+
+function bookmarkCountOf(message: CommentItem): number {
+  return (
+    message.reactions.find(
+      (reaction) => reaction.reactionKey === BOOKMARK_REACTION_KEY,
+    )?.count ?? 0
+  );
+}
+
+// 注目されたコメント = しおり件数 > 0 を件数降順（同数は新しい順）で並べる。
+const featuredComments = computed<FeaturedCommentItem[]>(() =>
+  messages.value
+    .filter((message) => bookmarkCountOf(message) > 0)
+    .map((message) => ({
+      id: message.id,
+      name: message.name,
+      text: message.stampPath !== null ? "（スタンプ）" : message.text,
+      count: bookmarkCountOf(message),
+    }))
+    .sort((a, b) => b.count - a.count || b.id - a.id),
+);
 
 const APP_VIEWPORT_HEIGHT_CSS_VAR = "--app-viewport-height";
 
@@ -347,6 +375,42 @@ function trackUserAction(payload: UserActionLogEventPayload): void {
     : postUserActionLog;
   void submitLog(request).catch(() => undefined);
 }
+
+// 受動的注目シグナルの送信（ログイン済みのときだけ）。未ログイン/readonly では送らない。
+function buildAttentionRequest(
+  payload: UserActionLogEventPayload,
+): UserActionLogPayload | null {
+  if (!canMutate.value) return null;
+  const name = username.value.trim();
+  const actualName = realName.value.trim();
+  if (name.length === 0 || actualName.length === 0) return null;
+  return {
+    session: sessionName.value,
+    name,
+    realName: actualName,
+    clientSessionId,
+    occurredAt: new Date().toISOString(),
+    ...payload,
+  };
+}
+
+function emitAttention(payload: UserActionLogEventPayload): void {
+  const request = buildAttentionRequest(payload);
+  if (request === null) return;
+  void postUserActionLog(request).catch(() => undefined);
+}
+
+function emitAttentionFinal(payload: UserActionLogEventPayload): void {
+  const request = buildAttentionRequest(payload);
+  if (request === null) return;
+  postUserActionLogKeepalive(request);
+}
+
+const attentionTracking = useAttentionTracking({
+  enabled: canMutate,
+  emit: emitAttention,
+  emitFinal: emitAttentionFinal,
+});
 
 function logSessionReady(): void {
   if (hasLoggedSessionReady) return;
@@ -992,6 +1056,20 @@ async function scrollToBottom(): Promise<void> {
   scheduleReadCheckpointEvaluation();
 }
 
+// 注目コメント欄から本文の該当カードへスクロールする。
+async function scrollToComment(commentId: number): Promise<void> {
+  if (activeMainTab.value !== "chat") activeMainTab.value = "chat";
+  await nextTick();
+  const listElement = messageListRef.value?.listWrapper;
+  if (!(listElement instanceof HTMLElement)) return;
+  const target = listElement.querySelector<HTMLElement>(
+    `[data-message-id="${commentId}"]`,
+  );
+  if (target === null) return;
+  target.scrollIntoView({ behavior: "smooth", block: "center" });
+  scheduleReadCheckpointEvaluation();
+}
+
 function handleMessageListScroll(): void {
   scheduleReadCheckpointEvaluation();
 }
@@ -1333,6 +1411,7 @@ watch(messageListRef, (value, previousValue) => {
     });
   }
 
+  attentionTracking.bindList(nextElement);
   scheduleReadCheckpointEvaluation();
 });
 
@@ -1483,7 +1562,12 @@ onBeforeUnmount(() => {
         スマホ用: 上部メンバートグルバー
         PC では非表示（CSS で制御）
       -->
-      <MobileTopBar class="mobile-only" :participants="visibleParticipants" />
+      <MobileTopBar
+        class="mobile-only"
+        :participants="visibleParticipants"
+        :featured="featuredComments"
+        @select="scrollToComment"
+      />
 
       <!-- 左ペイン: スタンプ -->
       <aside v-if="!readonlyMode" class="beaver-stamp-sidebar pc-only">
@@ -1607,14 +1691,18 @@ onBeforeUnmount(() => {
       </main>
 
       <!--
-        右サイドバー: メンバーリスト
+        右サイドバー: 上 50% メンバー / 下 50% 注目されたコメント（しおり降順）
         PC のみ表示（CSS で制御）
       -->
       <aside class="beaver-sidebar pc-only">
-        <div class="beaver-sidebar-header">
-          <img :src="logoUrl" alt="BEAVER" class="beaver-sidebar-logo" />
-        </div>
-        <MemberList :participants="visibleParticipants" />
+        <section class="beaver-sidebar-pane">
+          <h2 class="beaver-sidebar-title">メンバー</h2>
+          <MemberList :participants="visibleParticipants" />
+        </section>
+        <section class="beaver-sidebar-pane beaver-sidebar-pane-featured">
+          <h2 class="beaver-sidebar-title">注目されたコメント</h2>
+          <FeaturedComments :items="featuredComments" @select="scrollToComment" />
+        </section>
       </aside>
 
       <!-- スタンプアニメーション用オーバーレイ -->

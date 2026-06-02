@@ -211,7 +211,46 @@ export type UserActionLogPayload =
   | (UserActionLogBasePayload & {
       eventType: "stamp_visibility_initialized" | "stamp_visibility_toggled";
       stampAnimationsEnabled: boolean;
-    });
+    })
+  | (UserActionLogBasePayload & AttentionEvent);
+
+// --- 受動的注目シグナル（しおり=能動的注目に対し、無意識的注目を検出する） ---
+
+export interface CommentAttentionItem {
+  commentId: number;
+  visibleMs: number;
+  hoverMs: number;
+  maxIntersectionRatio: number;
+}
+
+export type AttentionEvent =
+  | {
+      eventType: "comment_attention";
+      metadata: { items: CommentAttentionItem[] };
+    }
+  | {
+      eventType: "comment_clicked";
+      targetType: "comment";
+      targetId: number;
+      metadata: { x: number; y: number; pointerType: string };
+    }
+  | {
+      eventType: "comment_text_selected";
+      targetType: "comment";
+      targetId: number;
+      metadata: { selectionLength: number; text: string };
+    }
+  | {
+      eventType: "scroll_depth";
+      metadata: { scrollY: number; reachRatio: number; dwellMs: number };
+    }
+  | {
+      eventType: "page_exit";
+      metadata: {
+        reason: "beforeunload" | "hidden";
+        lastVisibleCommentId: number | null;
+      };
+    };
 
 export type UserActionLogEventPayload =
   | {
@@ -260,7 +299,8 @@ export type UserActionLogEventPayload =
   | {
       eventType: "stamp_visibility_initialized" | "stamp_visibility_toggled";
       stampAnimationsEnabled: boolean;
-    };
+    }
+  | AttentionEvent;
 
 // --- WebSocket エンベロープ ---
 

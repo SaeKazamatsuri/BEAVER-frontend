@@ -1,0 +1,13 @@
+name = "beaver-frontend-dev"
+main = "worker/index.ts"
+compatibility_date = "2026-03-08"
+
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+
+# dev 配信用。接続先 API は本番と同じ api.beaver.works（ビルド既定値）。
+# デプロイ: npm run deploy:dev （対象ゾーンが Cloudflare 管理下である必要あり）
+[[routes]]
+pattern = "dev.beaver.works"
+custom_domain = true

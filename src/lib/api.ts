@@ -176,6 +176,18 @@ export async function postUserActionLog(
   if (!response.ok) throw new Error(await parseErrorMessage(response));
 }
 
+// ページ離脱時など、unload 中でも送り切れるよう keepalive で送る。
+// （認証必須エンドポイントなので credentials を含める）
+export function postUserActionLogKeepalive(payload: UserActionLogPayload): void {
+  void fetch(buildApiUrl("/api/user-action-logs"), {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+    keepalive: true,
+  }).catch(() => undefined);
+}
+
 export async function postClientUserActionLog(
   payload: UserActionLogPayload,
 ): Promise<void> {

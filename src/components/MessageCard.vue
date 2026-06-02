@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Icon } from "@iconify/vue";
 import type { CommentItem, ReactionType } from "../lib/types";
 
 // メッセージカード（1件）コンポーネント
@@ -44,7 +45,7 @@ function isReactedByMe(key: string) {
     <!-- テキスト -->
     <p v-else class="message-text">{{ props.message.text }}</p>
 
-    <!-- リアクション一覧 -->
+    <!-- しおり（注目度を測る単一リアクション） -->
     <div class="message-reactions">
       <button
         v-for="rt in props.reactionTypes"
@@ -55,8 +56,13 @@ function isReactedByMe(key: string) {
         :disabled="props.reactionsDisabled === true"
         @click="emit('toggle-reaction', rt.key)"
         :title="rt.label"
+        :aria-pressed="isReactedByMe(rt.key)"
+        :aria-label="rt.label"
       >
-        <span class="reaction-emoji">{{ rt.emoji }}</span>
+        <Icon
+          class="reaction-icon"
+          :icon="isReactedByMe(rt.key) ? 'mdi:bookmark' : 'mdi:bookmark-outline'"
+        />
         <span v-if="getReactionCount(rt.key) > 0" class="reaction-count">
           {{ getReactionCount(rt.key) }}
         </span>
