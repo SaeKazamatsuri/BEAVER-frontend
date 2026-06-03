@@ -82,19 +82,6 @@ export interface ParticipantItem {
   connectionCount: number;
 }
 
-export interface AuthenticatedUser {
-  id: number;
-  googleSub: string;
-  email: string;
-  name: string;
-  nickname: string | null;
-}
-
-export interface MeResponse {
-  user: AuthenticatedUser;
-  profileComplete: boolean;
-}
-
 export interface UserNoteResponse {
   session: string;
   text: string;
@@ -104,6 +91,8 @@ export interface UserNoteResponse {
 export interface SaveNotePayload {
   session: string;
   text: string;
+  name: string;
+  realName: string;
 }
 
 export type GeneratedQuestionStyle = "deep_dive" | "summary" | "participation";
@@ -124,10 +113,17 @@ export interface GenerateQuestionsResponse {
   questions: UserGeneratedQuestionItem[];
 }
 
+export interface ExtractTopicsResponse {
+  generationId: string;
+  topics: string[];
+}
+
 export interface SelectQuestionPayload {
   session: string;
   questionId: number;
   text: string;
+  name: string;
+  realName: string;
 }
 
 export interface RateQuestionsPayload {
@@ -138,6 +134,8 @@ export interface RateQuestionsPayload {
     questionId: number;
     rating: number;
   }>;
+  name: string;
+  realName: string;
 }
 
 export type UserQuestionInteractionAction =
@@ -149,6 +147,8 @@ export interface LogUserQuestionInteractionPayload {
   generationId: string;
   questionId: number | null;
   action: UserQuestionInteractionAction;
+  name: string;
+  realName: string;
 }
 
 // --- リアクション種別 ---
@@ -458,25 +458,6 @@ export function isParticipantItem(value: unknown): value is ParticipantItem {
   );
 }
 
-function isAuthenticatedUser(value: unknown): value is AuthenticatedUser {
-  return (
-    isRecord(value) &&
-    typeof value.id === "number" &&
-    typeof value.googleSub === "string" &&
-    typeof value.email === "string" &&
-    typeof value.name === "string" &&
-    isNullableString(value.nickname)
-  );
-}
-
-export function isMeResponse(value: unknown): value is MeResponse {
-  return (
-    isRecord(value) &&
-    isAuthenticatedUser(value.user) &&
-    typeof value.profileComplete === "boolean"
-  );
-}
-
 export function isUserNoteResponse(value: unknown): value is UserNoteResponse {
   return (
     isRecord(value) &&
@@ -518,6 +499,17 @@ export function isGenerateQuestionsResponse(
     typeof value.generationId === "string" &&
     Array.isArray(value.questions) &&
     value.questions.every(isUserGeneratedQuestionItem)
+  );
+}
+
+export function isExtractTopicsResponse(
+  value: unknown,
+): value is ExtractTopicsResponse {
+  return (
+    isRecord(value) &&
+    typeof value.generationId === "string" &&
+    Array.isArray(value.topics) &&
+    value.topics.every((topic) => typeof topic === "string")
   );
 }
 

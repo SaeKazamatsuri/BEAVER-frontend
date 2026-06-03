@@ -83,6 +83,20 @@
   color: #fff;
 }
 
+/* スクロール固定中の新着通知。コメント欄下に出すクリック可能なピル */
+.beaver-new-comment-banner {
+  align-self: center;
+  border: none;
+  background: var(--color-accent);
+  color: #fff;
+  border-radius: 999px;
+  padding: 6px 16px;
+  font: inherit;
+  font-size: 0.9rem;
+  cursor: pointer;
+  box-shadow: var(--shadow-card);
+}
+
 .beaver-note-panel {
   flex: 1 1 auto;
   min-height: 0;

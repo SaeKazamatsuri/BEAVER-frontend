@@ -12,11 +12,10 @@ import logoUrl from "./assets/BEAVERlogo.png";
 import {
   buildClientWsUrl,
   buildWsUrl,
-  buildGoogleLoginUrl,
   disconnectPresence,
+  extractTopics,
   fetchBootstrap,
   fetchClientBootstrap,
-  fetchMe,
   fetchUserNote,
   generateQuestions,
   logUserQuestionInteraction,
@@ -30,11 +29,9 @@ import {
   saveUserNote,
   selectQuestion,
   toggleReaction,
-  updateProfile,
 } from "./lib/api";
 import type {
   ActivePoll,
-  AuthenticatedUser,
   BootstrapResponse,
   CommentItem,
   CreateCommentPayload,
@@ -64,6 +61,8 @@ import { useAttentionTracking } from "./composables/useAttentionTracking";
 // Template logic moved to TemplateButtons.vue directly
 
 const STORAGE_KEYS = {
+  username: "beaver.frontend.username",
+  realName: "beaver.frontend.realName",
   serverSessionId: "beaver.frontend.serverSessionId",
 } as const;
 
@@ -77,13 +76,12 @@ const clientSessionId = createClientSessionId();
 
 const username = ref("");
 const realName = ref("");
-const currentUser = ref<AuthenticatedUser | null>(null);
 const readonlyMode = ref(false);
 const readonlyPasswordModalVisible = ref(false);
 const readonlyPasswordDraft = ref("");
 const readonlyAuthError = ref("");
 const nicknameDraft = ref("");
-const authPending = ref(true);
+const realNameDraft = ref("");
 const authError = ref("");
 const nicknameModalVisible = ref(false);
 const nicknameEditDraft = ref("");
@@ -104,7 +102,10 @@ const noteSaveStatus = ref<"idle" | "saving" | "saved" | "error">("idle");
 const questionGenerationPending = ref(false);
 const generatedQuestions = ref<UserGeneratedQuestionItem[]>([]);
 const activeGenerationId = ref("");
-const questionModalMode = ref<"hidden" | "select" | "edit" | "rate">("hidden");
+const extractedTopics = ref<string[]>([]);
+const questionModalMode = ref<"hidden" | "topic" | "select" | "edit" | "rate">(
+  "hidden",
+);
 const selectedQuestionId = ref<number | null>(null);
 const questionEditDraft = ref("");
 const questionRatings = ref<Record<number, number>>({});
@@ -139,6 +140,11 @@ const stampAnimationDurationMs = 6000;
 
 const showStampAnimations = ref(true);
 
+// スクロール固定: ON の間は他人の新着コメントで自動スクロールしない。
+// 固定中に未閲覧の新着があるかを hasNewComments で持ち、「新規コメント」表示を制御する。
+const scrollLocked = ref(false);
+const hasNewComments = ref(false);
+
 const readonlyIdentity = {
   name: "admin",
   realName: "admin",
@@ -149,7 +155,7 @@ const hasBootstrapped = computed<boolean>(
 );
 
 const canMutate = computed<boolean>(
-  () => ready.value && !readonlyMode.value && currentUser.value !== null,
+  () => ready.value && !readonlyMode.value,
 );
 
 const visibleParticipants = computed<ParticipantItem[]>(() => {
@@ -210,44 +216,54 @@ function readSessionQuery(): string {
   return params.get("session")?.trim() ?? "";
 }
 
-// === LocalStorage ===
+// === LocalStorage（自己申告 identity）===
 
+// Google ログイン廃止に伴い、ニックネーム＋本名を localStorage に保持する。
+// 両方が揃っていればメイン画面、欠けていれば登録画面を表示する。
 function restoreStoredIdentity(): void {
   if (readonlyMode.value) return;
-  ready.value =
-    currentUser.value !== null &&
-    currentUser.value.nickname !== null &&
-    currentUser.value.nickname.trim().length > 0;
+  const storedName = localStorage.getItem(STORAGE_KEYS.username)?.trim() ?? "";
+  const storedRealName =
+    localStorage.getItem(STORAGE_KEYS.realName)?.trim() ?? "";
+  if (storedName.length === 0 || storedRealName.length === 0) {
+    username.value = "";
+    realName.value = "";
+    ready.value = false;
+    return;
+  }
+  username.value = storedName;
+  realName.value = storedRealName;
+  nicknameDraft.value = storedName;
+  realNameDraft.value = storedRealName;
+  ready.value = true;
+}
+
+function persistIdentity(): void {
+  localStorage.setItem(STORAGE_KEYS.username, username.value);
+  localStorage.setItem(STORAGE_KEYS.realName, realName.value);
 }
 
 function persistServerSessionId(): void {
   localStorage.setItem(STORAGE_KEYS.serverSessionId, serverSessionId.value);
 }
 
-function applyAuthenticatedUser(user: AuthenticatedUser): void {
-  currentUser.value = user;
-  username.value = user.nickname ?? user.name;
-  realName.value = user.email;
-  nicknameDraft.value = user.nickname ?? "";
-  ready.value = user.nickname !== null && user.nickname.trim().length > 0;
-}
-
-async function loadCurrentUser(): Promise<void> {
-  authPending.value = true;
-  authError.value = "";
-  try {
-    const response = await fetchMe();
-    applyAuthenticatedUser(response.user);
-  } catch {
-    currentUser.value = null;
-    ready.value = false;
-  } finally {
-    authPending.value = false;
+// 登録フォーム（ニックネーム＋本名）の確定。両方必須。
+function registerIdentity(): void {
+  const nickname = nicknameDraft.value.trim();
+  const actualName = realNameDraft.value.trim();
+  if (nickname.length === 0 || actualName.length === 0) {
+    authError.value = "ニックネームと本名を入力してください。";
+    return;
   }
-}
-
-function startGoogleLogin(): void {
-  window.location.href = buildGoogleLoginUrl(window.location.href);
+  authError.value = "";
+  username.value = nickname;
+  realName.value = actualName;
+  persistIdentity();
+  ready.value = true;
+  invalidateBootstrapResponses();
+  connectWebSocket({ refreshBootstrapOnOpen: true });
+  void loadBootstrap();
+  void loadUserNote();
 }
 
 function openReadonlyPasswordModal(): void {
@@ -274,7 +290,6 @@ function startReadonlyMode(): void {
   readonlyMode.value = true;
   readonlyPasswordModalVisible.value = false;
   readonlyAuthError.value = "";
-  currentUser.value = null;
   username.value = readonlyIdentity.name;
   realName.value = readonlyIdentity.realName;
   ready.value = true;
@@ -284,32 +299,8 @@ function startReadonlyMode(): void {
   void loadBootstrap();
 }
 
-async function saveNickname(): Promise<void> {
-  const nickname = nicknameDraft.value.trim();
-  if (nickname.length === 0) {
-    authError.value = "ニックネームを入力してください。";
-    return;
-  }
-  authPending.value = true;
-  authError.value = "";
-  try {
-    const response = await updateProfile(nickname);
-    applyAuthenticatedUser(response.user);
-    invalidateBootstrapResponses();
-    connectWebSocket({ refreshBootstrapOnOpen: true });
-    void loadUserNote();
-  } catch (error) {
-    authError.value =
-      error instanceof Error
-        ? error.message
-        : "プロフィール更新に失敗しました。";
-  } finally {
-    authPending.value = false;
-  }
-}
-
 function openNicknameModal(): void {
-  nicknameEditDraft.value = currentUser.value?.nickname ?? "";
+  nicknameEditDraft.value = username.value;
   nicknameChangeError.value = "";
   nicknameModalVisible.value = true;
 }
@@ -320,7 +311,7 @@ function closeNicknameModal(): void {
   nicknameChangeError.value = "";
 }
 
-async function saveNicknameChange(): Promise<void> {
+function saveNicknameChange(): void {
   const nickname = nicknameEditDraft.value.trim();
   if (nickname.length === 0) {
     nicknameChangeError.value = "ニックネームを入力してください。";
@@ -328,20 +319,14 @@ async function saveNicknameChange(): Promise<void> {
   }
   nicknameChangePending.value = true;
   nicknameChangeError.value = "";
-  try {
-    const response = await updateProfile(nickname);
-    applyAuthenticatedUser(response.user);
-    invalidateBootstrapResponses();
-    connectWebSocket({ refreshBootstrapOnOpen: true });
-    nicknameModalVisible.value = false;
-  } catch (error) {
-    nicknameChangeError.value =
-      error instanceof Error
-        ? error.message
-        : "プロフィール更新に失敗しました。";
-  } finally {
-    nicknameChangePending.value = false;
-  }
+  // 表示名（ニックネーム）のみローカルで更新。本名は登録時のまま保持する。
+  username.value = nickname;
+  nicknameDraft.value = nickname;
+  persistIdentity();
+  invalidateBootstrapResponses();
+  connectWebSocket({ refreshBootstrapOnOpen: true });
+  nicknameModalVisible.value = false;
+  nicknameChangePending.value = false;
 }
 
 function invalidateBootstrapResponses(): void {
@@ -650,7 +635,13 @@ function connectWebSocket(
           connectionId,
           clientSessionId,
         )
-      : buildWsUrl(sessionName.value, connectionId, clientSessionId),
+      : buildWsUrl(
+          sessionName.value,
+          username.value,
+          realName.value,
+          connectionId,
+          clientSessionId,
+        ),
   );
 
   ws.onopen = () => {
@@ -841,7 +832,12 @@ async function loadBootstrap(): Promise<void> {
           readonlyIdentity.realName,
           clientSessionId,
         )
-      : await fetchBootstrap(sessionName.value, clientSessionId);
+      : await fetchBootstrap(
+          sessionName.value,
+          username.value,
+          realName.value,
+          clientSessionId,
+        );
     if (requestId !== latestBootstrapRequestId) return;
     applyBootstrapResponse(response);
     loadError.value = "";
@@ -889,6 +885,8 @@ async function persistUserNote(): Promise<void> {
     await saveUserNote({
       session: sessionName.value,
       text: userNote.value,
+      name: username.value,
+      realName: realName.value,
     });
     noteSaveStatus.value = "saved";
   } catch {
@@ -916,13 +914,22 @@ async function handleGenerateQuestions(): Promise<void> {
   }
   questionGenerationPending.value = true;
   try {
-    const response = await generateQuestions(sessionName.value);
-    activeGenerationId.value = response.generationId;
-    generatedQuestions.value = [...response.questions];
-    selectedQuestionId.value = null;
-    questionEditDraft.value = "";
-    questionRatings.value = {};
-    questionModalMode.value = "select";
+    // まずメモから話題（トピック）を抽出する。メモに複数トピックが混在していると
+    // 質問の焦点が定まらないため、抽出結果が2件以上ならユーザーに対象を選ばせる。
+    const topicsResponse = await extractTopics(
+      sessionName.value,
+      username.value,
+      realName.value,
+    );
+    // 抽出と生成を同一 generationId で紐付けるため、抽出時に発行された ID を保持する。
+    activeGenerationId.value = topicsResponse.generationId;
+    if (topicsResponse.topics.length >= 2) {
+      extractedTopics.value = [...topicsResponse.topics];
+      questionModalMode.value = "topic";
+      return;
+    }
+    // トピックが実質1つ以下なら選択を省略してそのまま生成する。
+    await runQuestionGeneration(topicsResponse.topics[0]);
   } catch (error) {
     window.alert(
       error instanceof Error ? error.message : "質問生成に失敗しました。",
@@ -930,6 +937,43 @@ async function handleGenerateQuestions(): Promise<void> {
   } finally {
     questionGenerationPending.value = false;
   }
+}
+
+async function handleSelectTopic(topic: string): Promise<void> {
+  if (!canMutate.value || questionGenerationPending.value) return;
+  questionGenerationPending.value = true;
+  try {
+    await runQuestionGeneration(topic);
+  } catch (error) {
+    window.alert(
+      error instanceof Error ? error.message : "質問生成に失敗しました。",
+    );
+  } finally {
+    questionGenerationPending.value = false;
+  }
+}
+
+function closeTopicSelection(): void {
+  extractedTopics.value = [];
+  questionModalMode.value = "hidden";
+}
+
+// 選択トピック（未指定可）で質問を生成し、選択モーダルへ遷移する。
+// activeGenerationId はトピック抽出時に発行された ID を引き継ぎ、抽出と生成を紐付ける。
+async function runQuestionGeneration(topic?: string): Promise<void> {
+  const response = await generateQuestions(
+    sessionName.value,
+    username.value,
+    realName.value,
+    topic,
+    activeGenerationId.value || undefined,
+  );
+  activeGenerationId.value = response.generationId;
+  generatedQuestions.value = [...response.questions];
+  selectedQuestionId.value = null;
+  questionEditDraft.value = "";
+  questionRatings.value = {};
+  questionModalMode.value = "select";
 }
 
 function handleSelectGeneratedQuestion(questionId: number): void {
@@ -957,8 +1001,10 @@ async function submitEditedGeneratedQuestion(): Promise<void> {
       session: sessionName.value,
       questionId: selectedQuestionId.value,
       text,
+      name: username.value,
+      realName: realName.value,
     });
-    appendMessage(created);
+    appendMessage(created, { forceScroll: true });
     questionModalMode.value = "rate";
   } catch (error) {
     window.alert(
@@ -976,6 +1022,8 @@ async function handleNoSuitableQuestion(): Promise<void> {
       generationId: activeGenerationId.value,
       questionId: null,
       action: "no_suitable_question",
+      name: username.value,
+      realName: realName.value,
     });
     questionModalMode.value = "hidden";
   } catch (error) {
@@ -999,6 +1047,8 @@ async function cancelGeneratedQuestion(): Promise<void> {
       generationId: activeGenerationId.value,
       questionId: selectedQuestionId.value,
       action: "question_cancelled",
+      name: username.value,
+      realName: realName.value,
     });
     questionModalMode.value = "hidden";
     selectedQuestionId.value = null;
@@ -1033,6 +1083,8 @@ async function submitQuestionRatings(skipped: boolean): Promise<void> {
               rating: questionRatings.value[question.id] ?? 0,
             }))
             .filter((item) => item.rating >= 1 && item.rating <= 5),
+      name: username.value,
+      realName: realName.value,
     });
     questionModalMode.value = "hidden";
   } catch (error) {
@@ -1048,7 +1100,10 @@ function resolveStampPath(path: string | null): string {
   return path === null ? "" : resolveApiUrl(path);
 }
 
-function appendMessage(message: CommentItem): void {
+function appendMessage(
+  message: CommentItem,
+  options: { forceScroll?: boolean } = {},
+): void {
   if (seenMessageIds.has(message.id)) return;
   seenMessageIds.add(message.id);
 
@@ -1059,7 +1114,12 @@ function appendMessage(message: CommentItem): void {
   }
 
   messages.value = [...messages.value, message];
-  void scrollToBottom();
+  // 固定ON中の他人の新着はスクロールせず通知のみ。自分の送信(forceScroll)は最下部へ追従する。
+  if (scrollLocked.value && options.forceScroll !== true) {
+    hasNewComments.value = true;
+  } else {
+    void scrollToBottom();
+  }
 }
 
 type ActiveStamp = CommentItem & {
@@ -1122,6 +1182,8 @@ async function scrollToBottom(): Promise<void> {
   await nextTick();
   const el = messageListRef.value?.listWrapper;
   if (el !== null && el !== undefined) el.scrollTop = el.scrollHeight;
+  // 最下部へ追従したら未閲覧の新着はなくなるので通知を解除する。
+  hasNewComments.value = false;
   scheduleReadCheckpointEvaluation();
 }
 
@@ -1140,7 +1202,23 @@ async function scrollToComment(commentId: number): Promise<void> {
 }
 
 function handleMessageListScroll(): void {
+  // 固定中でも手で最下部まで読み進めたら「新規コメント」表示を消す。
+  const el = messageListRef.value?.listWrapper;
+  if (el instanceof HTMLElement) {
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    if (distanceFromBottom < 40) hasNewComments.value = false;
+  }
   scheduleReadCheckpointEvaluation();
+}
+
+function toggleScrollLock(): void {
+  scrollLocked.value = !scrollLocked.value;
+  // OFF にしたら最下部へ追従を再開する（hasNewComments も scrollToBottom 内で解除）。
+  if (!scrollLocked.value) void scrollToBottom();
+}
+
+function jumpToLatest(): void {
+  void scrollToBottom();
 }
 
 function scheduleReadCheckpointEvaluation(): void {
@@ -1235,7 +1313,7 @@ async function sendComment(payload: {
       targetType: "comment",
       targetId: created.id,
     });
-    appendMessage(created);
+    appendMessage(created, { forceScroll: true });
   } catch (error) {
     window.alert(
       error instanceof Error ? error.message : "コメント送信に失敗しました。",
@@ -1282,7 +1360,7 @@ async function sendTemplate(text: string): Promise<void> {
       targetType: "comment",
       targetId: created.id,
     });
-    appendMessage(created);
+    appendMessage(created, { forceScroll: true });
     startCooldown();
   } catch (error) {
     window.alert(
@@ -1320,7 +1398,7 @@ async function sendQuestion(): Promise<void> {
       targetType: "comment",
       targetId: created.id,
     });
-    appendMessage(created);
+    appendMessage(created, { forceScroll: true });
     dismissedQuestionIds.add(question.id);
     if (latestQuestion.value?.id === question.id) {
       latestQuestion.value = null;
@@ -1438,7 +1516,7 @@ async function sendStamp(stampName: string): Promise<void> {
       targetType: "comment",
       targetId: created.id,
     });
-    appendMessage(created);
+    appendMessage(created, { forceScroll: true });
     startCooldown();
   } catch (error) {
     window.alert(
@@ -1492,6 +1570,9 @@ watch(userNote, () => {
   scheduleNoteSave();
 });
 
+// 初回描画前に localStorage から identity を復元しておく（登録画面のちらつき防止）。
+restoreStoredIdentity();
+
 onMounted(() => {
   syncAppViewportHeight();
   window.addEventListener("resize", syncAppViewportHeight);
@@ -1500,17 +1581,13 @@ onMounted(() => {
   document.addEventListener("visibilitychange", handleVisibilityChange);
   window.addEventListener("pagehide", handlePageExit);
   window.addEventListener("beforeunload", handlePageExit);
-  void (async () => {
-    await loadCurrentUser();
-    restoreStoredIdentity();
-    if (ready.value) {
-      connectWebSocket();
-      void loadBootstrap();
-      if (canMutate.value) {
-        void loadUserNote();
-      }
+  if (ready.value) {
+    connectWebSocket();
+    void loadBootstrap();
+    if (canMutate.value) {
+      void loadUserNote();
     }
-  })();
+  }
 });
 
 onBeforeUnmount(() => {
@@ -1542,32 +1619,44 @@ onBeforeUnmount(() => {
   <div class="beaver-root">
     <!-- ロード中 / エラー画面 -->
     <LoadingScreen
-      v-if="authPending"
-      :logo-url="logoUrl"
-      :load-error="''"
-      @retry="loadCurrentUser"
-    />
-    <LoadingScreen
-      v-else-if="loadError.length > 0 && !hasBootstrapped && ready"
+      v-if="loadError.length > 0 && !hasBootstrapped && ready"
       :logo-url="logoUrl"
       :load-error="loadError"
       @retry="loadBootstrap"
     />
 
-    <section
-      v-else-if="currentUser === null && !readonlyMode"
-      class="beaver-auth-screen"
-    >
+    <!-- 登録画面（ニックネーム＋本名）。Google ログインは廃止し自己申告に統一。 -->
+    <section v-else-if="!ready" class="beaver-auth-screen">
       <img
         :src="logoUrl"
         alt="BEAVER"
         class="beaver-auth-logo"
         @dblclick="openReadonlyPasswordModal"
       />
-      <p>shonan-it.ac.jp の Google アカウントでログインしてください。</p>
-      <button type="button" class="beaver-send-btn" @click="startGoogleLogin">
-        Googleでログイン
-      </button>
+      <h1>ニックネーム登録</h1>
+      <p>
+        コメントやメンバー一覧に表示するニックネームと、本名を登録してください。後から変更できます。
+      </p>
+      <form class="beaver-auth-form" @submit.prevent="registerIdentity">
+        <input
+          v-model.trim="nicknameDraft"
+          class="beaver-auth-input"
+          type="text"
+          maxlength="32"
+          placeholder="ニックネーム"
+        />
+        <input
+          v-model.trim="realNameDraft"
+          class="beaver-auth-input"
+          type="text"
+          placeholder="苗字 名前"
+        />
+        <button type="submit" class="beaver-send-btn">開始</button>
+      </form>
+      <p v-if="authError.length > 0" class="beaver-auth-error">
+        {{ authError }}
+      </p>
+
       <div v-if="readonlyPasswordModalVisible" class="beaver-modal-backdrop">
         <section class="beaver-question-modal">
           <h2>閲覧モード</h2>
@@ -1604,25 +1693,6 @@ onBeforeUnmount(() => {
           </form>
         </section>
       </div>
-    </section>
-
-    <section v-else-if="!ready" class="beaver-auth-screen">
-      <img :src="logoUrl" alt="BEAVER" class="beaver-auth-logo" />
-      <h1>ニックネーム登録</h1>
-      <p>コメントやメンバー一覧に表示する名前です。後から変更できます。</p>
-      <form class="beaver-auth-form" @submit.prevent="saveNickname">
-        <input
-          v-model.trim="nicknameDraft"
-          class="beaver-auth-input"
-          type="text"
-          maxlength="32"
-          placeholder="ニックネーム"
-        />
-        <button type="submit" class="beaver-send-btn">開始</button>
-      </form>
-      <p v-if="authError.length > 0" class="beaver-auth-error">
-        {{ authError }}
-      </p>
     </section>
 
     <!-- メイン画面 -->
@@ -1672,7 +1742,7 @@ onBeforeUnmount(() => {
           >
             チャット
           </button>
-          <!-- <button
+          <button
             v-if="!readonlyMode"
             type="button"
             class="beaver-main-tab"
@@ -1680,7 +1750,7 @@ onBeforeUnmount(() => {
             @click="activeMainTab = 'note'"
           >
             メモ
-          </button> -->
+          </button>
           <button
             v-if="!readonlyMode"
             type="button"
@@ -1688,6 +1758,15 @@ onBeforeUnmount(() => {
             @click="openNicknameModal"
           >
             名前の変更
+          </button>
+          <button
+            type="button"
+            class="beaver-main-tab"
+            :class="{ 'is-active': scrollLocked }"
+            :aria-pressed="scrollLocked"
+            @click="toggleScrollLock"
+          >
+            スクロール固定
           </button>
         </div>
 
@@ -1701,6 +1780,16 @@ onBeforeUnmount(() => {
           :reactions-disabled="readonlyMode"
           @toggle-reaction="handleToggleReaction"
         />
+
+        <!-- 固定中に未閲覧の新着があるときだけ表示。クリックで最下部へ移動。 -->
+        <button
+          v-if="activeMainTab === 'chat' && hasNewComments"
+          type="button"
+          class="beaver-new-comment-banner"
+          @click="jumpToLatest"
+        >
+          新規コメント
+        </button>
 
         <section v-else-if="!readonlyMode" class="beaver-note-panel">
           <div class="beaver-note-toolbar">
@@ -1801,7 +1890,35 @@ onBeforeUnmount(() => {
         class="beaver-modal-backdrop"
       >
         <section class="beaver-question-modal">
-          <template v-if="questionModalMode === 'select'">
+          <template v-if="questionModalMode === 'topic'">
+            <h2>トピックを選択</h2>
+            <p class="beaver-rating-help">
+              メモから話題を抽出しました。質問を作りたい話題を選んでください。
+            </p>
+            <div class="beaver-generated-list">
+              <button
+                v-for="topic in extractedTopics"
+                :key="topic"
+                type="button"
+                class="beaver-generated-question"
+                :disabled="questionGenerationPending"
+                @click="handleSelectTopic(topic)"
+              >
+                {{ topic }}
+              </button>
+            </div>
+            <div class="beaver-modal-actions">
+              <button
+                type="button"
+                class="beaver-secondary-btn"
+                :disabled="questionGenerationPending"
+                @click="closeTopicSelection"
+              >
+                やめる
+              </button>
+            </div>
+          </template>
+          <template v-else-if="questionModalMode === 'select'">
             <h2>質問を選択</h2>
             <div class="beaver-generated-list">
               <button

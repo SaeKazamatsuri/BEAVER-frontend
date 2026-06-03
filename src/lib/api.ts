@@ -2,9 +2,9 @@ import type {
   BootstrapResponse,
   CommentItem,
   CreateCommentPayload,
+  ExtractTopicsResponse,
   GenerateQuestionsResponse,
   LogUserQuestionInteractionPayload,
-  MeResponse,
   RateQuestionsPayload,
   SaveNotePayload,
   SelectQuestionPayload,
@@ -16,8 +16,8 @@ import {
   isBootstrapResponse,
   isCommentItem,
   isErrorResponse,
+  isExtractTopicsResponse,
   isGenerateQuestionsResponse,
-  isMeResponse,
   isUserNoteResponse,
 } from "./types";
 
@@ -57,11 +57,15 @@ export function resolveApiUrl(path: string): string {
 
 export function buildWsUrl(
   session: string,
+  name: string,
+  realName: string,
   connectionId?: string,
   clientSessionId?: string,
 ): string {
   const url = new URL(WS_BASE_URL);
   url.searchParams.set("session", session);
+  url.searchParams.set("name", name);
+  url.searchParams.set("realName", realName);
   if (connectionId) url.searchParams.set("connectionId", connectionId);
   if (clientSessionId) url.searchParams.set("clientSessionId", clientSessionId);
   return url.toString();
@@ -83,41 +87,16 @@ export function buildClientWsUrl(
   return url.toString();
 }
 
-export function buildGoogleLoginUrl(returnTo: string): string {
-  const url = buildApiUrl("/auth/google/start");
-  url.searchParams.set("returnTo", returnTo);
-  return url.toString();
-}
-
-export async function fetchMe(): Promise<MeResponse> {
-  const response = await fetch(buildApiUrl("/api/me"), {
-    credentials: "include",
-  });
-  if (!response.ok) throw new Error(await parseErrorMessage(response));
-  const data: unknown = await response.json();
-  if (!isMeResponse(data)) throw new Error("Invalid me response");
-  return data;
-}
-
-export async function updateProfile(nickname: string): Promise<MeResponse> {
-  const response = await fetch(buildApiUrl("/api/profile"), {
-    method: "POST",
-    credentials: "include",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ nickname }),
-  });
-  if (!response.ok) throw new Error(await parseErrorMessage(response));
-  const data: unknown = await response.json();
-  if (!isMeResponse(data)) throw new Error("Invalid profile response");
-  return data;
-}
-
 export async function fetchBootstrap(
   rawSession: string,
+  name: string,
+  realName: string,
   clientSessionId: string,
 ): Promise<BootstrapResponse> {
   const url = buildApiUrl("/api/bootstrap");
   if (rawSession.trim().length > 0) url.searchParams.set("session", rawSession);
+  url.searchParams.set("name", name);
+  url.searchParams.set("realName", realName);
   if (clientSessionId.trim().length > 0) {
     url.searchParams.set("clientSessionId", clientSessionId);
   }
@@ -272,14 +251,37 @@ export async function saveUserNote(
   return data;
 }
 
+export async function extractTopics(
+  session: string,
+  name: string,
+  realName: string,
+): Promise<ExtractTopicsResponse> {
+  const response = await fetch(buildApiUrl("/api/user-questions/topics"), {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ session, name, realName }),
+  });
+  if (!response.ok) throw new Error(await parseErrorMessage(response));
+  const data: unknown = await response.json();
+  if (!isExtractTopicsResponse(data)) {
+    throw new Error("Invalid topic extraction response");
+  }
+  return data;
+}
+
 export async function generateQuestions(
   session: string,
+  name: string,
+  realName: string,
+  topic?: string,
+  generationId?: string,
 ): Promise<GenerateQuestionsResponse> {
   const response = await fetch(buildApiUrl("/api/user-questions/generate"), {
     method: "POST",
     credentials: "include",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ session }),
+    body: JSON.stringify({ session, name, realName, topic, generationId }),
   });
   if (!response.ok) throw new Error(await parseErrorMessage(response));
   const data: unknown = await response.json();
