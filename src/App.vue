@@ -22,6 +22,7 @@ import {
   logUserQuestionInteraction,
   postClientUserActionLog,
   postComment,
+  postPollAnswer,
   postUserActionLog,
   postUserActionLogKeepalive,
   rateQuestions,
@@ -32,6 +33,7 @@ import {
   updateProfile,
 } from "./lib/api";
 import type {
+  ActivePoll,
   AuthenticatedUser,
   BootstrapResponse,
   CommentItem,
@@ -55,6 +57,7 @@ import LoadingScreen from "./components/LoadingScreen.vue";
 import MemberList from "./components/MemberList.vue";
 import MessageList from "./components/MessageList.vue";
 import MobileTopBar from "./components/MobileTopBar.vue";
+import PollPopup from "./components/PollPopup.vue";
 import StampPanel from "./components/StampPanel.vue";
 import { useAttentionTracking } from "./composables/useAttentionTracking";
 
@@ -412,6 +415,66 @@ const attentionTracking = useAttentionTracking({
   emitFinal: emitAttentionFinal,
 });
 
+// === アンケート（poll）===
+// 配信を受けると中央ポップアップを表示。表示・回答できるのはログイン済み（canMutate）のときのみ。
+const activePoll = ref<ActivePoll | null>(null);
+const pollSubmitting = ref(false);
+
+function submitPollAnswer(optionIndex: number): void {
+  const poll = activePoll.value;
+  // クリック直後に即送信し、ポップアップは閉じる（回答したら閉じる）。
+  activePoll.value = null;
+  if (poll === null || !canMutate.value) return;
+  const name = username.value.trim();
+  const actualName = realName.value.trim();
+  if (name.length === 0 || actualName.length === 0) return;
+  const elapsedMs = Math.max(0, Date.now() - poll.startedAtMs);
+  pollSubmitting.value = true;
+  void postPollAnswer({
+    session: sessionName.value,
+    pollId: poll.pollId,
+    runId: poll.runId,
+    optionIndex,
+    clientElapsedMs: elapsedMs,
+    name,
+    realName: actualName,
+  })
+    .catch(() => undefined)
+    .finally(() => {
+      pollSubmitting.value = false;
+    });
+}
+
+function onPollTimeout(): void {
+  const poll = activePoll.value;
+  activePoll.value = null;
+  if (poll === null) return;
+  // 未回答クローズを記録（見たが答えなかった、の検出用）。
+  emitAttention({
+    eventType: "poll_timeout",
+    targetType: "poll",
+    targetId: poll.pollId,
+    metadata: { pollId: poll.pollId, runId: poll.runId },
+  });
+}
+
+function onPollDisplayed(): void {
+  const poll = activePoll.value;
+  if (poll === null) return;
+  // 実際にポップアップが表示された瞬間を記録（配信と実表示の差を測る）。
+  emitAttention({
+    eventType: "poll_displayed",
+    targetType: "poll",
+    targetId: poll.pollId,
+    metadata: {
+      pollId: poll.pollId,
+      runId: poll.runId,
+      optionCount: poll.options.length,
+      visibilityState: currentVisibilityState(),
+    },
+  });
+}
+
 function logSessionReady(): void {
   if (hasLoggedSessionReady) return;
 
@@ -643,6 +706,12 @@ function connectWebSocket(
         parsed.payload.commentId,
         parsed.payload.reactions,
       );
+    }
+    // poll.started: アンケート配信（ログイン済みのみポップアップ表示）
+    else if (parsed.type === "poll.started") {
+      if (canMutate.value) {
+        activePoll.value = { ...parsed.payload, startedAtMs: Date.now() };
+      }
     }
   };
 
@@ -1875,5 +1944,14 @@ onBeforeUnmount(() => {
         </section>
       </div>
     </div>
+
+    <!-- アンケート回答ポップアップ（画面中央・ログイン済みのみ表示） -->
+    <PollPopup
+      :poll="activePoll"
+      :disabled="pollSubmitting"
+      @answer="submitPollAnswer"
+      @timeout="onPollTimeout"
+      @displayed="onPollDisplayed"
+    />
   </div>
 </template>

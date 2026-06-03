@@ -1513,3 +1513,103 @@ button {
     padding: 2px 6px;
   }
 }
+
+/* === アンケート回答ポップアップ === */
+.beaver-poll-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(15, 23, 42, 0.55);
+}
+
+.beaver-poll-card {
+  width: min(520px, 100%);
+  max-height: 90vh;
+  overflow: auto;
+  background: var(--color-surface);
+  border-radius: var(--radius-card);
+  padding: 24px;
+  box-shadow: 0 18px 60px rgba(15, 23, 42, 0.35);
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.beaver-poll-timer {
+  align-self: center;
+  font-size: 0.95rem;
+  font-weight: 800;
+  color: var(--color-accent);
+  background: rgba(235, 82, 113, 0.1);
+  padding: 4px 14px;
+  border-radius: 999px;
+}
+
+.beaver-poll-question {
+  margin: 0;
+  font-size: 1.2rem;
+  font-weight: 800;
+  line-height: 1.5;
+  text-align: center;
+  color: var(--color-text);
+  word-break: break-word;
+}
+
+/* 最大 2×2 グリッド。選択肢が 2〜4 件のいずれでも 2 列で並べる。 */
+.beaver-poll-options {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 12px;
+}
+
+.beaver-poll-option {
+  min-height: 64px;
+  padding: 12px 16px;
+  border: 2px solid var(--color-border-blue);
+  border-radius: var(--radius-btn);
+  background: #fff;
+  color: var(--color-text);
+  font-size: 1rem;
+  font-weight: 700;
+  line-height: 1.4;
+  cursor: pointer;
+  word-break: break-word;
+  transition:
+    background 0.15s,
+    border-color 0.15s,
+    transform 0.1s;
+}
+
+.beaver-poll-option:hover:not(:disabled) {
+  border-color: var(--color-accent);
+  background: rgba(235, 82, 113, 0.06);
+}
+
+.beaver-poll-option:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.beaver-poll-option:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+@media (max-width: 768px) {
+  .beaver-poll-card {
+    padding: 18px;
+    gap: 14px;
+  }
+
+  .beaver-poll-question {
+    font-size: 1.05rem;
+  }
+
+  /* 極狭幅では 1 列に落とし、タップ領域を確保する。 */
+  .beaver-poll-options {
+    grid-template-columns: 1fr;
+  }
+}

@@ -46,6 +46,34 @@ export interface QuestionItem {
   createdAt: string;
 }
 
+// --- アンケート（poll）---
+// 教員が配信したアンケートの即時表示用。AI 質問（QuestionItem）とは別系統。
+
+export interface PollStartedPayload {
+  pollId: number;
+  runId: number;
+  session: string;
+  question: string;
+  options: string[];
+  durationSec: number;
+  startedAt: string;
+}
+
+// 表示中のアンケート。startedAtMs は WS 受信時刻（ローカル時計）でカウントダウンの基点。
+export interface ActivePoll extends PollStartedPayload {
+  startedAtMs: number;
+}
+
+export interface SubmitPollAnswerPayload {
+  session: string;
+  pollId: number;
+  runId: number;
+  optionIndex: number;
+  clientElapsedMs: number;
+  name: string;
+  realName: string;
+}
+
 // --- 参加者 ---
 
 export interface ParticipantItem {
@@ -160,7 +188,7 @@ interface UserActionLogBasePayload {
   realName: string;
   clientSessionId: string;
   occurredAt: string;
-  targetType?: "comment" | "question";
+  targetType?: "comment" | "question" | "poll";
   targetId?: number;
 }
 
@@ -250,6 +278,23 @@ export type AttentionEvent =
         reason: "beforeunload" | "hidden";
         lastVisibleCommentId: number | null;
       };
+    }
+  | {
+      eventType: "poll_displayed";
+      targetType: "poll";
+      targetId: number;
+      metadata: {
+        pollId: number;
+        runId: number;
+        optionCount: number;
+        visibilityState: "visible" | "hidden";
+      };
+    }
+  | {
+      eventType: "poll_timeout";
+      targetType: "poll";
+      targetId: number;
+      metadata: { pollId: number; runId: number };
     };
 
 export type UserActionLogEventPayload =
@@ -318,7 +363,8 @@ export type WsEnvelope =
         commentId: number;
         reactions: ReactionSummary[];
       };
-    };
+    }
+  | { type: "poll.started"; payload: PollStartedPayload };
 
 // --- エラーレスポンス ---
 
@@ -533,6 +579,25 @@ export function isWsEnvelope(value: unknown): value is WsEnvelope {
       (p.reactions as unknown[]).every(isReactionSummary)
     );
   }
+  if (value.type === "poll.started") {
+    return isPollStartedPayload(value.payload);
+  }
 
   return false;
+}
+
+export function isPollStartedPayload(
+  value: unknown,
+): value is PollStartedPayload {
+  return (
+    isRecord(value) &&
+    typeof value.pollId === "number" &&
+    typeof value.runId === "number" &&
+    typeof value.session === "string" &&
+    typeof value.question === "string" &&
+    Array.isArray(value.options) &&
+    value.options.every((option) => typeof option === "string") &&
+    typeof value.durationSec === "number" &&
+    typeof value.startedAt === "string"
+  );
 }

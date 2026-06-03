@@ -8,6 +8,7 @@ import type {
   RateQuestionsPayload,
   SaveNotePayload,
   SelectQuestionPayload,
+  SubmitPollAnswerPayload,
   UserActionLogPayload,
   UserNoteResponse,
 } from "./types";
@@ -192,6 +193,19 @@ export async function postClientUserActionLog(
   payload: UserActionLogPayload,
 ): Promise<void> {
   const response = await fetch(buildApiUrl("/api/client/user-action-logs"), {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) throw new Error(await parseErrorMessage(response));
+}
+
+// アンケート回答を送信する（認証必須）。クリック直後に即送信する想定。
+export async function postPollAnswer(
+  payload: SubmitPollAnswerPayload,
+): Promise<void> {
+  const response = await fetch(buildApiUrl("/api/polls/answer"), {
     method: "POST",
     credentials: "include",
     headers: { "Content-Type": "application/json" },
