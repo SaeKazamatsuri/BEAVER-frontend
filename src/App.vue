@@ -1791,7 +1791,10 @@ onBeforeUnmount(() => {
           新規コメント
         </button>
 
-        <section v-else-if="!readonlyMode" class="beaver-note-panel">
+        <section
+          v-if="activeMainTab === 'note' && !readonlyMode"
+          class="beaver-note-panel"
+        >
           <div class="beaver-note-toolbar">
             <span class="beaver-note-status">
               {{
