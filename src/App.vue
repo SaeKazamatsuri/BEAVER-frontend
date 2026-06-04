@@ -142,7 +142,7 @@ const showStampAnimations = ref(true);
 
 // スクロール固定: ON の間は他人の新着コメントで自動スクロールしない。
 // 固定中に未閲覧の新着があるかを hasNewComments で持ち、「新規コメント」表示を制御する。
-const scrollLocked = ref(false);
+const scrollLocked = ref(true);
 const hasNewComments = ref(false);
 
 const readonlyIdentity = {
@@ -561,6 +561,8 @@ function createClientSessionId(): string {
 function buildDisconnectPresencePayload(): {
   session: string;
   connectionId: string;
+  name: string;
+  realName: string;
 } | null {
   if (!ready.value || readonlyMode.value) return null;
 
@@ -572,6 +574,8 @@ function buildDisconnectPresencePayload(): {
   return {
     session: sessionName.value,
     connectionId,
+    name: username.value,
+    realName: realName.value,
   };
 }
 
@@ -857,7 +861,11 @@ async function loadBootstrap(): Promise<void> {
 async function loadUserNote(): Promise<void> {
   if (!canMutate.value) return;
   try {
-    const response = await fetchUserNote(sessionName.value);
+    const response = await fetchUserNote(
+      sessionName.value,
+      username.value,
+      realName.value,
+    );
     userNote.value = response.text;
     noteLoaded.value = true;
     noteSaveStatus.value = "idle";
@@ -899,9 +907,9 @@ function questionStyleLabel(style: UserGeneratedQuestionItem["style"]): string {
     case "deep_dive":
       return "深掘り";
     case "summary":
-      return "整理";
+      return "情報の整理";
     case "participation":
-      return "対話促進";
+      return "議論を広げる";
   }
 }
 
@@ -1332,6 +1340,9 @@ async function handleToggleReaction(
       session: sessionName.value,
       commentId,
       reactionKey,
+      // POST 側も identity 必須。未送信だと require_identity が 400 を返す。
+      name: username.value,
+      realName: realName.value,
     });
   } catch (err) {
     console.error("Failed to toggle reaction:", err);
@@ -2073,5 +2084,14 @@ onBeforeUnmount(() => {
       @timeout="onPollTimeout"
       @displayed="onPollDisplayed"
     />
+
+    <!-- GPT への問い合わせ（トピック抽出・質問生成）中は中央スピナーで待機を明示する。 -->
+    <div v-if="questionGenerationPending" class="beaver-loading-overlay">
+      <span
+        class="beaver-dual-spinner"
+        role="status"
+        aria-label="生成中"
+      ></span>
+    </div>
   </div>
 </template>

@@ -197,6 +197,8 @@ export async function toggleReaction(payload: {
   session: string;
   commentId: number;
   reactionKey: string;
+  name: string;
+  realName: string;
 }): Promise<unknown> {
   const response = await fetch(buildApiUrl("/api/comment-reactions/toggle"), {
     method: "POST",
@@ -211,6 +213,10 @@ export async function toggleReaction(payload: {
 export interface DisconnectPresencePayload {
   session: string;
   connectionId: string;
+  // バックエンドの DisconnectPresenceRequest は name/realName 必須。
+  // 欠けると本文のデシリアライズに失敗し、切断通知が無視される。
+  name: string;
+  realName: string;
 }
 
 export function disconnectPresence(payload: DisconnectPresencePayload): void {
@@ -226,9 +232,17 @@ export function disconnectPresence(payload: DisconnectPresencePayload): void {
   }).catch(() => undefined);
 }
 
-export async function fetchUserNote(session: string): Promise<UserNoteResponse> {
+export async function fetchUserNote(
+  session: string,
+  name: string,
+  realName: string,
+): Promise<UserNoteResponse> {
   const url = buildApiUrl("/api/user-note");
   url.searchParams.set("session", session);
+  // GET /api/user-note は identity 必須（メモは real_name で出し分け）。
+  // 未送信だとサーバが 400 を返し、noteLoaded が立たず自動保存が一切走らない。
+  url.searchParams.set("name", name);
+  url.searchParams.set("realName", realName);
   const response = await fetch(url, { credentials: "include" });
   if (!response.ok) throw new Error(await parseErrorMessage(response));
   const data: unknown = await response.json();

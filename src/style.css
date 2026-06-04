@@ -1627,3 +1627,78 @@ button {
     grid-template-columns: 1fr;
   }
 }
+
+/* ===========================
+   GPT 問い合わせ中のローディング
+=========================== */
+/* 質問生成系（トピック抽出・質問生成）の待機を画面中央で明示する遮蔽オーバーレイ。
+   質問モーダル(z-index:40)やポップアップ(60)より前面に出す。 */
+.beaver-loading-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9000;
+  display: grid;
+  place-items: center;
+  background: rgba(15, 23, 42, 0.45);
+}
+
+/* 2つの円が不規則に動くスピナー。
+   コンテナを等速回転させつつ、上下の円を ease-in-out で位相をずらして伸縮させることで、
+   速度が一定でない（不規則に見える）2円の動きを作る。 */
+.beaver-dual-spinner {
+  position: relative;
+  display: block;
+  width: 64px;
+  height: 64px;
+  animation: beaver-dual-spin 1.8s linear infinite;
+}
+
+.beaver-dual-spinner::before,
+.beaver-dual-spinner::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  width: 26px;
+  height: 26px;
+  margin-left: -13px;
+  border-radius: 50%;
+  animation: beaver-dual-orbit 1.8s cubic-bezier(0.66, 0, 0.34, 1) infinite;
+}
+
+.beaver-dual-spinner::before {
+  top: 0;
+  background: var(--color-accent);
+}
+
+.beaver-dual-spinner::after {
+  bottom: 0;
+  background: var(--color-bg-from);
+  animation-delay: -0.9s;
+}
+
+@keyframes beaver-dual-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes beaver-dual-orbit {
+  0%,
+  100% {
+    transform: scale(0.4);
+  }
+  50% {
+    transform: scale(1);
+  }
+}
+
+/* アクセシビリティ: モーション低減設定では回転を止め、淡い点滅のみにする。 */
+@media (prefers-reduced-motion: reduce) {
+  .beaver-dual-spinner {
+    animation: none;
+  }
+  .beaver-dual-spinner::before,
+  .beaver-dual-spinner::after {
+    animation: beaver-dual-orbit 1.4s ease-in-out infinite;
+  }
+}
