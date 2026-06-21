@@ -23,6 +23,7 @@ interface AttentionTrackingOptions {
 const DEFAULT_FLUSH_INTERVAL_MS = 8000;
 const SCROLL_THROTTLE_MS = 250;
 const SELECTION_DEBOUNCE_MS = 500;
+const MAX_CONTINUOUS_HOVER_MS = 5000;
 const MAX_ATTENTION_ITEMS = 100;
 const MAX_SELECTION_TEXT = 200;
 const INTERSECTION_THRESHOLDS = [0, 0.25, 0.5, 0.75, 1];
@@ -57,6 +58,7 @@ export function useAttentionTracking(options: AttentionTrackingOptions): {
 
   let hoverCommentId: number | null = null;
   let hoverStart = 0;
+  let hoverContributionMs = 0;
   let lastPointerType = "mouse";
 
   // スクロール
@@ -85,11 +87,14 @@ export function useAttentionTracking(options: AttentionTrackingOptions): {
 
   function finalizeHover(): void {
     if (hoverCommentId === null) return;
+    const remainingMs = Math.max(0, MAX_CONTINUOUS_HOVER_MS - hoverContributionMs);
+    const contributionMs = Math.min(now() - hoverStart, remainingMs);
     accumHoverMs.set(
       hoverCommentId,
-      (accumHoverMs.get(hoverCommentId) ?? 0) + (now() - hoverStart),
+      (accumHoverMs.get(hoverCommentId) ?? 0) + contributionMs,
     );
     hoverCommentId = null;
+    hoverContributionMs = 0;
   }
 
   function lastVisibleCommentId(): number | null {
@@ -137,10 +142,13 @@ export function useAttentionTracking(options: AttentionTrackingOptions): {
       visibleStart.set(commentId, at);
     }
     if (hoverCommentId !== null) {
+      const remainingMs = Math.max(0, MAX_CONTINUOUS_HOVER_MS - hoverContributionMs);
+      const contributionMs = Math.min(at - hoverStart, remainingMs);
       accumHoverMs.set(
         hoverCommentId,
-        (accumHoverMs.get(hoverCommentId) ?? 0) + (at - hoverStart),
+        (accumHoverMs.get(hoverCommentId) ?? 0) + contributionMs,
       );
+      hoverContributionMs += contributionMs;
       hoverStart = at;
     }
 
@@ -225,6 +233,18 @@ export function useAttentionTracking(options: AttentionTrackingOptions): {
     if (id !== null) {
       hoverCommentId = id;
       hoverStart = now();
+      hoverContributionMs = 0;
+      const mouse = event as MouseEvent;
+      options.emit({
+        eventType: "message_card_hovered",
+        targetType: "comment",
+        targetId: id,
+        metadata: {
+          x: Math.round(mouse.clientX),
+          y: Math.round(mouse.clientY),
+          pointerType: lastPointerType,
+        },
+      });
     }
   };
 

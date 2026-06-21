@@ -137,6 +137,7 @@ let activePresenceConnectionId: string | null = null;
 let lastDisconnectConnectionId: string | null = null;
 let heartbeatIntervalId: number | null = null;
 let noteSaveTimeoutId: number | null = null;
+let environmentSnapshotTimeoutId: number | null = null;
 let lastLoggedVisibilityState: "visible" | "hidden" | null = null;
 let readCheckpointScheduled = false;
 let lastReadCheckpointCommentId = 0;
@@ -368,6 +369,96 @@ function currentVisibilityState(): "visible" | "hidden" {
   return document.visibilityState === "visible" ? "visible" : "hidden";
 }
 
+function deviceTypeFromEnvironment(): "pc" | "tablet" | "mobile" {
+  const ua = navigator.userAgent.toLowerCase();
+  const hasTouch = navigator.maxTouchPoints > 0;
+  if (/ipad|tablet/.test(ua) || (hasTouch && window.innerWidth >= 768)) {
+    return "tablet";
+  }
+  if (/android|iphone|ipod|mobile/.test(ua) || window.innerWidth < 768) {
+    return "mobile";
+  }
+  return "pc";
+}
+
+function buildClientEnvironmentMetadata(
+  reason: "session_ready" | "resize" | "orientationchange" | "fullscreenchange",
+): Record<string, unknown> {
+  const viewportWidth = Math.max(0, Math.round(window.innerWidth));
+  const viewportHeight = Math.max(0, Math.round(window.innerHeight));
+  const visualViewportWidth = Math.max(
+    0,
+    Math.round(window.visualViewport?.width ?? window.innerWidth),
+  );
+  const visualViewportHeight = Math.max(
+    0,
+    Math.round(window.visualViewport?.height ?? window.innerHeight),
+  );
+  const screenWidth = Math.max(0, Math.round(window.screen.width));
+  const screenHeight = Math.max(0, Math.round(window.screen.height));
+  const availableScreenWidth = Math.max(0, Math.round(window.screen.availWidth));
+  const availableScreenHeight = Math.max(0, Math.round(window.screen.availHeight));
+  const areaDenominator = Math.max(1, availableScreenWidth * availableScreenHeight);
+
+  return {
+    reason,
+    userAgent: navigator.userAgent,
+    platform: navigator.platform,
+    language: navigator.language,
+    deviceType: deviceTypeFromEnvironment(),
+    maxTouchPoints: navigator.maxTouchPoints,
+    viewportWidth,
+    viewportHeight,
+    visualViewportWidth,
+    visualViewportHeight,
+    screenWidth,
+    screenHeight,
+    availableScreenWidth,
+    availableScreenHeight,
+    devicePixelRatio: window.devicePixelRatio,
+    orientationType: window.screen.orientation?.type ?? null,
+    fullscreen: document.fullscreenElement !== null,
+    viewportToScreenWidthRatio: screenWidth > 0 ? viewportWidth / screenWidth : null,
+    viewportToScreenHeightRatio: screenHeight > 0 ? viewportHeight / screenHeight : null,
+    viewportCoverageRatio: (viewportWidth * viewportHeight) / areaDenominator,
+  };
+}
+
+function logClientEnvironmentSnapshot(
+  reason: "session_ready" | "resize" | "orientationchange" | "fullscreenchange",
+): void {
+  trackUserAction({
+    eventType: "client_environment_snapshot",
+    metadata: buildClientEnvironmentMetadata(reason),
+  });
+}
+
+function scheduleClientEnvironmentSnapshot(
+  reason: "resize" | "orientationchange" | "fullscreenchange",
+): void {
+  if (environmentSnapshotTimeoutId !== null) {
+    window.clearTimeout(environmentSnapshotTimeoutId);
+  }
+  environmentSnapshotTimeoutId = window.setTimeout(() => {
+    environmentSnapshotTimeoutId = null;
+    logClientEnvironmentSnapshot(reason);
+  }, 500);
+}
+
+function handleViewportResize(): void {
+  syncAppViewportHeight();
+  scheduleClientEnvironmentSnapshot("resize");
+}
+
+function handleOrientationChange(): void {
+  syncAppViewportHeight();
+  scheduleClientEnvironmentSnapshot("orientationchange");
+}
+
+function handleFullscreenChange(): void {
+  scheduleClientEnvironmentSnapshot("fullscreenchange");
+}
+
 function trackUserAction(payload: UserActionLogEventPayload): void {
   if (!ready.value) return;
 
@@ -514,6 +605,7 @@ function logSessionReady(): void {
   trackUserAction({
     eventType: "session_ready",
   });
+  logClientEnvironmentSnapshot("session_ready");
 }
 
 function stopSessionHeartbeat(): void {
@@ -1708,9 +1800,10 @@ if (!isAdminRoute) {
 onMounted(() => {
   syncAppViewportHeight();
   if (isAdminRoute) return;
-  window.addEventListener("resize", syncAppViewportHeight);
-  window.addEventListener("orientationchange", syncAppViewportHeight);
-  window.visualViewport?.addEventListener("resize", syncAppViewportHeight);
+  window.addEventListener("resize", handleViewportResize);
+  window.addEventListener("orientationchange", handleOrientationChange);
+  window.visualViewport?.addEventListener("resize", handleViewportResize);
+  document.addEventListener("fullscreenchange", handleFullscreenChange);
   document.addEventListener("visibilitychange", handleVisibilityChange);
   window.addEventListener("pagehide", handlePageExit);
   window.addEventListener("beforeunload", handlePageExit);
@@ -1729,9 +1822,10 @@ onBeforeUnmount(() => {
     document.documentElement.style.removeProperty(APP_VIEWPORT_HEIGHT_CSS_VAR);
     return;
   }
-  window.removeEventListener("resize", syncAppViewportHeight);
-  window.removeEventListener("orientationchange", syncAppViewportHeight);
-  window.visualViewport?.removeEventListener("resize", syncAppViewportHeight);
+  window.removeEventListener("resize", handleViewportResize);
+  window.removeEventListener("orientationchange", handleOrientationChange);
+  window.visualViewport?.removeEventListener("resize", handleViewportResize);
+  document.removeEventListener("fullscreenchange", handleFullscreenChange);
   document.removeEventListener("visibilitychange", handleVisibilityChange);
   window.removeEventListener("pagehide", handlePageExit);
   window.removeEventListener("beforeunload", handlePageExit);
@@ -1744,6 +1838,10 @@ onBeforeUnmount(() => {
   if (noteSaveTimeoutId !== null) {
     window.clearTimeout(noteSaveTimeoutId);
     noteSaveTimeoutId = null;
+  }
+  if (environmentSnapshotTimeoutId !== null) {
+    window.clearTimeout(environmentSnapshotTimeoutId);
+    environmentSnapshotTimeoutId = null;
   }
   stopSessionHeartbeat();
   clearStampRemovalTimeouts();

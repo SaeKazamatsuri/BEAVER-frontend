@@ -463,6 +463,13 @@ button {
   border: 1.5px solid var(--color-border);
   word-break: break-word;
   animation: slideIn 0.18s ease;
+  transition: background 0.15s;
+}
+
+.message-card:not(.message-card-highlight-soft):not(
+    .message-card-highlight-medium
+  ):not(.message-card-highlight-strong):hover {
+  background: #f3f4f6;
 }
 
 .message-card-highlight-soft {

@@ -374,6 +374,12 @@ export type AttentionEvent =
       metadata: { reactionKey: string; reactionLabel: string };
     }
   | {
+      eventType: "message_card_hovered";
+      targetType: "comment";
+      targetId: number;
+      metadata: { pointerType: string; x: number; y: number };
+    }
+  | {
       eventType: "comment_text_selected";
       targetType: "comment";
       targetId: number;
@@ -389,6 +395,10 @@ export type AttentionEvent =
         reason: "beforeunload" | "hidden";
         lastVisibleCommentId: number | null;
       };
+    }
+  | {
+      eventType: "client_environment_snapshot";
+      metadata: Record<string, unknown>;
     }
   | {
       eventType: "poll_displayed";
