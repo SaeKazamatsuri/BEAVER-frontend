@@ -443,6 +443,21 @@ button {
   animation: slideIn 0.18s ease;
 }
 
+.message-card-highlight-soft {
+  background: #fff8c9;
+  border-color: rgba(180, 125, 0, 0.22);
+}
+
+.message-card-highlight-medium {
+  background: #ffef8a;
+  border-color: rgba(180, 125, 0, 0.34);
+}
+
+.message-card-highlight-strong {
+  background: #ffd84f;
+  border-color: rgba(120, 76, 0, 0.42);
+}
+
 @keyframes slideIn {
   from {
     opacity: 0;
@@ -499,6 +514,21 @@ button {
   transition: all 0.15s;
 }
 
+.reaction-emoji {
+  font-size: 1.1rem;
+  line-height: 1;
+}
+
+.reaction-label {
+  max-width: 8em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--color-text-muted);
+}
+
 .reaction-button:hover {
   background: rgba(11, 31, 51, 0.05);
   border-color: rgba(11, 31, 51, 0.2);
@@ -519,21 +549,12 @@ button {
   border-color: var(--color-accent);
 }
 
-.reaction-icon {
-  font-size: 1.25rem;
-  color: var(--color-text-muted);
-  transition: color 0.15s;
-}
-
-.reaction-button.active .reaction-icon {
-  color: var(--color-accent);
-}
-
 .reaction-count {
   font-weight: 700;
   color: var(--color-text-muted);
 }
 
+.reaction-button.active .reaction-label,
 .reaction-button.active .reaction-count {
   color: var(--color-accent);
 }
@@ -1428,7 +1449,7 @@ button {
     padding: 6px 12px;
   }
 
-  .reaction-icon {
+  .reaction-emoji {
     font-size: 1.4rem;
   }
 
@@ -1612,6 +1633,121 @@ button {
   cursor: default;
 }
 
+.beaver-poll-results-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(5, 12, 22, 0.48);
+}
+
+.beaver-poll-results-card {
+  width: min(720px, 100%);
+  max-height: min(720px, calc(100vh - 48px));
+  overflow: auto;
+  border: 2px solid #1f2937;
+  border-radius: 14px;
+  background: #ffffff;
+  box-shadow: 0 22px 60px rgba(15, 23, 42, 0.28);
+  padding: 22px;
+  color: #111827;
+}
+
+.beaver-poll-results-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 10px;
+}
+
+.beaver-poll-results-header h2 {
+  margin: 0;
+  font-size: 1.35rem;
+  line-height: 1.3;
+}
+
+.beaver-poll-results-close {
+  flex: 0 0 auto;
+  width: 36px;
+  height: 36px;
+  border: 1px solid #9ca3af;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #111827;
+  font-size: 1.35rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.beaver-poll-results-question {
+  margin: 0 0 8px;
+  font-size: 1rem;
+  line-height: 1.6;
+  font-weight: 700;
+}
+
+.beaver-poll-results-summary {
+  margin: 0 0 18px;
+  color: #4b5563;
+  font-size: 0.92rem;
+}
+
+.beaver-poll-results-chart {
+  display: grid;
+  gap: 14px;
+}
+
+.beaver-poll-results-row {
+  display: grid;
+  grid-template-columns: minmax(120px, 0.9fr) 2px minmax(180px, 1.6fr);
+  gap: 12px;
+  align-items: center;
+}
+
+.beaver-poll-results-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: #111827;
+  font-size: 0.95rem;
+  line-height: 1.45;
+  text-align: right;
+}
+
+.beaver-poll-results-axis {
+  align-self: stretch;
+  min-height: 30px;
+  background: #111827;
+}
+
+.beaver-poll-results-bar-area {
+  position: relative;
+  min-height: 30px;
+  display: flex;
+  align-items: center;
+}
+
+.beaver-poll-results-bar {
+  position: absolute;
+  inset-block: 4px;
+  left: 0;
+  min-width: 0;
+  border: 1px solid #374151;
+  background: #ffd8bd;
+}
+
+.beaver-poll-results-count {
+  position: relative;
+  z-index: 1;
+  padding-left: 10px;
+  color: #111827;
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+
 @media (max-width: 768px) {
   .beaver-poll-card {
     padding: 18px;
@@ -1625,6 +1761,29 @@ button {
   /* 極狭幅では 1 列に落とし、タップ領域を確保する。 */
   .beaver-poll-options {
     grid-template-columns: 1fr;
+  }
+
+  .beaver-poll-results-card {
+    padding: 18px;
+  }
+
+  .beaver-poll-results-row {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+
+  .beaver-poll-results-label {
+    text-align: left;
+  }
+
+  .beaver-poll-results-axis {
+    display: none;
+  }
+
+  .beaver-poll-results-bar-area {
+    min-height: 34px;
+    border-left: 2px solid #111827;
+    padding-left: 8px;
   }
 }
 

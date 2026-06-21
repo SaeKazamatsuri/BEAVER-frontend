@@ -37,7 +37,9 @@ import type {
   CreateCommentPayload,
   UserGeneratedQuestionItem,
   ParticipantItem,
+  PollResults,
   QuestionItem,
+  ReactionMode,
   ReactionType,
   StampAsset,
   UserActionLogPayload,
@@ -55,6 +57,7 @@ import MemberList from "./components/MemberList.vue";
 import MessageList from "./components/MessageList.vue";
 import MobileTopBar from "./components/MobileTopBar.vue";
 import PollPopup from "./components/PollPopup.vue";
+import PollResultsModal from "./components/PollResultsModal.vue";
 import StampPanel from "./components/StampPanel.vue";
 import { useAttentionTracking } from "./composables/useAttentionTracking";
 
@@ -71,7 +74,10 @@ const messages = ref<CommentItem[]>([]);
 const stamps = ref<StampAsset[]>([]);
 const participants = ref<ParticipantItem[]>([]);
 const latestQuestion = ref<QuestionItem | null>(null);
-const reactionTypes = ref<ReactionType[]>([]);
+const reactionMode = ref<ReactionMode>("single_thumb");
+const reactionTypes = ref<ReactionType[]>([
+  { key: "like", label: "いいね", emoji: "👍" },
+]);
 const clientSessionId = createClientSessionId();
 
 const username = ref("");
@@ -168,26 +174,19 @@ const visibleParticipants = computed<ParticipantItem[]>(() => {
   );
 });
 
-// しおり = 単一リアクションのキー。注目度はこの件数で測る。
-const BOOKMARK_REACTION_KEY = "bookmark";
-
-function bookmarkCountOf(message: CommentItem): number {
-  return (
-    message.reactions.find(
-      (reaction) => reaction.reactionKey === BOOKMARK_REACTION_KEY,
-    )?.count ?? 0
-  );
+function reactionTotalOf(message: CommentItem): number {
+  return message.reactions.reduce((total, reaction) => total + reaction.count, 0);
 }
 
-// 注目されたコメント = しおり件数 > 0 を件数降順（同数は新しい順）で並べる。
+// 注目されたコメント = リアクション合計 > 0 を件数降順（同数は新しい順）で並べる。
 const featuredComments = computed<FeaturedCommentItem[]>(() =>
   messages.value
-    .filter((message) => bookmarkCountOf(message) > 0)
+    .filter((message) => reactionTotalOf(message) > 0)
     .map((message) => ({
       id: message.id,
       name: message.name,
       text: message.stampPath !== null ? "（スタンプ）" : message.text,
-      count: bookmarkCountOf(message),
+      count: reactionTotalOf(message),
     }))
     .sort((a, b) => b.count - a.count || b.id - a.id),
 );
@@ -403,6 +402,7 @@ const attentionTracking = useAttentionTracking({
 // === アンケート（poll）===
 // 配信を受けると中央ポップアップを表示。表示・回答できるのはログイン済み（canMutate）のときのみ。
 const activePoll = ref<ActivePoll | null>(null);
+const visiblePollResults = ref<PollResults | null>(null);
 const pollSubmitting = ref(false);
 
 function submitPollAnswer(optionIndex: number): void {
@@ -457,6 +457,22 @@ function onPollDisplayed(): void {
       optionCount: poll.options.length,
       visibilityState: currentVisibilityState(),
     },
+  });
+}
+
+function shouldApplyFrontendPollResults(target: string): boolean {
+  return target === "frontend" || target === "both";
+}
+
+function closePollResultsLocally(): void {
+  const results = visiblePollResults.value;
+  visiblePollResults.value = null;
+  if (results === null) return;
+  emitAttention({
+    eventType: "poll_results_closed",
+    targetType: "poll",
+    targetId: results.pollId,
+    metadata: { pollId: results.pollId, runId: results.runId },
   });
 }
 
@@ -702,10 +718,41 @@ function connectWebSocket(
         parsed.payload.reactions,
       );
     }
+    else if (parsed.type === "reaction.mode.updated") {
+      applyReactionModeUpdate(parsed.payload);
+    }
+    else if (parsed.type === "behavior.event.created") {
+      return;
+    }
     // poll.started: アンケート配信（ログイン済みのみポップアップ表示）
     else if (parsed.type === "poll.started") {
       if (canMutate.value) {
         activePoll.value = { ...parsed.payload, startedAtMs: Date.now() };
+      }
+    }
+    else if (parsed.type === "poll.results.displayed") {
+      if (shouldApplyFrontendPollResults(parsed.payload.target)) {
+        visiblePollResults.value = parsed.payload.results;
+        emitAttention({
+          eventType: "poll_results_displayed",
+          targetType: "poll",
+          targetId: parsed.payload.results.pollId,
+          metadata: {
+            pollId: parsed.payload.results.pollId,
+            runId: parsed.payload.results.runId,
+            answerCount: parsed.payload.results.answerCount,
+          },
+        });
+      } else {
+        visiblePollResults.value = null;
+      }
+    }
+    else if (parsed.type === "poll.results.hidden") {
+      if (
+        parsed.payload.target === "none" ||
+        shouldApplyFrontendPollResults(parsed.payload.target)
+      ) {
+        visiblePollResults.value = null;
       }
     }
   };
@@ -793,6 +840,23 @@ function updateLatestQuestion(question: QuestionItem): void {
   }
 }
 
+function applyReactionModeUpdate(payload: {
+  session: string;
+  mode: ReactionMode;
+  reactionTypes: ReactionType[];
+}): void {
+  if (payload.session !== sessionName.value) return;
+  reactionMode.value = payload.mode;
+  reactionTypes.value = [...payload.reactionTypes];
+}
+
+function reactionLabelForKey(reactionKey: string): string {
+  return (
+    reactionTypes.value.find((reactionType) => reactionType.key === reactionKey)
+      ?.label ?? reactionKey
+  );
+}
+
 function applyBootstrapResponse(response: BootstrapResponse): void {
   serverSessionId.value = response.serverSessionId;
   persistServerSessionId();
@@ -800,6 +864,7 @@ function applyBootstrapResponse(response: BootstrapResponse): void {
 
   mergeBootstrapMessages(response.messages);
   stamps.value = [...response.stamps];
+  reactionMode.value = response.reactionMode;
   reactionTypes.value = [...response.reactionTypes];
 
   if (shouldApplyBootstrapParticipants()) {
@@ -1335,6 +1400,15 @@ async function handleToggleReaction(
   reactionKey: string,
 ): Promise<void> {
   if (!canMutate.value) return;
+  trackUserAction({
+    eventType: "reaction_button_clicked",
+    targetType: "comment",
+    targetId: commentId,
+    metadata: {
+      reactionKey,
+      reactionLabel: reactionLabelForKey(reactionKey),
+    },
+  });
   try {
     await toggleReaction({
       session: sessionName.value,
@@ -1348,6 +1422,20 @@ async function handleToggleReaction(
     console.error("Failed to toggle reaction:", err);
     window.alert("リアクションに失敗しました。");
   }
+}
+
+function handleReactionHovered(
+  commentId: number,
+  reactionKey: string,
+  reactionLabel: string,
+): void {
+  if (!canMutate.value) return;
+  trackUserAction({
+    eventType: "reaction_button_hovered",
+    targetType: "comment",
+    targetId: commentId,
+    metadata: { reactionKey, reactionLabel },
+  });
 }
 
 // 定型文を即時送信
@@ -1790,6 +1878,7 @@ onBeforeUnmount(() => {
           :resolve-stamp-path="resolveStampPath"
           :reactions-disabled="readonlyMode"
           @toggle-reaction="handleToggleReaction"
+          @reaction-hovered="handleReactionHovered"
         />
 
         <!-- 固定中に未閲覧の新着があるときだけ表示。クリックで最下部へ移動。 -->
@@ -2083,6 +2172,10 @@ onBeforeUnmount(() => {
       @answer="submitPollAnswer"
       @timeout="onPollTimeout"
       @displayed="onPollDisplayed"
+    />
+    <PollResultsModal
+      :results="visiblePollResults"
+      @close="closePollResultsLocally"
     />
 
     <!-- GPT への問い合わせ（トピック抽出・質問生成）中は中央スピナーで待機を明示する。 -->

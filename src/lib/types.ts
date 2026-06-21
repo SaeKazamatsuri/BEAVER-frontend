@@ -6,9 +6,10 @@ export type CommentSource =
   | "ai_question"
   | "ai_question_edited"
   | "stamp"
+  | "sakura"
   | "legacy_unknown";
 
-export type CommentSubmitSource = Exclude<CommentSource, "legacy_unknown">;
+export type CommentSubmitSource = Exclude<CommentSource, "legacy_unknown" | "sakura">;
 
 export interface CommentItem {
   id: number;
@@ -72,6 +73,45 @@ export interface SubmitPollAnswerPayload {
   clientElapsedMs: number;
   name: string;
   realName: string;
+}
+
+export interface PollAnswerDetail {
+  name: string;
+  realName: string;
+  optionIndex: number;
+  responseMs: number;
+  clientElapsedMs: number | null;
+  createdAt: string;
+}
+
+export interface PollResults {
+  pollId: number;
+  runId: number;
+  question: string;
+  options: string[];
+  durationSec: number;
+  startedAt: string;
+  deliveredCount: number;
+  answerCount: number;
+  answerRate: number;
+  averageResponseMs: number | null;
+  optionCounts: number[];
+  answers: PollAnswerDetail[];
+}
+
+export type PollResultsDisplayTarget = "frontend" | "client" | "both" | "none";
+
+export interface PollResultsDisplayPayload {
+  session: string;
+  target: PollResultsDisplayTarget;
+  results: PollResults;
+}
+
+export interface PollResultsHiddenPayload {
+  session: string;
+  pollId: number | null;
+  runId: number | null;
+  target: PollResultsDisplayTarget;
 }
 
 // --- 参加者 ---
@@ -159,6 +199,14 @@ export interface ReactionType {
   emoji: string;
 }
 
+export type ReactionMode = "single_thumb" | "five_buttons";
+
+export interface ReactionModePayload {
+  session: string;
+  mode: ReactionMode;
+  reactionTypes: ReactionType[];
+}
+
 // --- Bootstrap レスポンス ---
 
 export interface BootstrapResponse {
@@ -168,6 +216,7 @@ export interface BootstrapResponse {
   stamps: StampAsset[];
   questions: QuestionItem[];
   participants: ParticipantItem[];
+  reactionMode: ReactionMode;
   reactionTypes: ReactionType[];
 }
 
@@ -263,6 +312,12 @@ export type AttentionEvent =
       metadata: { x: number; y: number; pointerType: string };
     }
   | {
+      eventType: "reaction_button_hovered" | "reaction_button_clicked";
+      targetType: "comment";
+      targetId: number;
+      metadata: { reactionKey: string; reactionLabel: string };
+    }
+  | {
       eventType: "comment_text_selected";
       targetType: "comment";
       targetId: number;
@@ -292,6 +347,18 @@ export type AttentionEvent =
     }
   | {
       eventType: "poll_timeout";
+      targetType: "poll";
+      targetId: number;
+      metadata: { pollId: number; runId: number };
+    }
+  | {
+      eventType: "poll_results_displayed";
+      targetType: "poll";
+      targetId: number;
+      metadata: { pollId: number; runId: number; answerCount: number };
+    }
+  | {
+      eventType: "poll_results_closed";
       targetType: "poll";
       targetId: number;
       metadata: { pollId: number; runId: number };
@@ -364,7 +431,14 @@ export type WsEnvelope =
         reactions: ReactionSummary[];
       };
     }
-  | { type: "poll.started"; payload: PollStartedPayload };
+  | { type: "reaction.mode.updated"; payload: ReactionModePayload }
+  | {
+      type: "behavior.event.created";
+      payload: { session: string; event: Record<string, unknown> };
+    }
+  | { type: "poll.started"; payload: PollStartedPayload }
+  | { type: "poll.results.displayed"; payload: PollResultsDisplayPayload }
+  | { type: "poll.results.hidden"; payload: PollResultsHiddenPayload };
 
 // --- エラーレスポンス ---
 
@@ -393,6 +467,7 @@ function isCommentSource(value: unknown): value is CommentSource {
     value === "ai_question" ||
     value === "ai_question_edited" ||
     value === "stamp" ||
+    value === "sakura" ||
     value === "legacy_unknown"
   );
 }
@@ -522,6 +597,20 @@ export function isReactionType(value: unknown): value is ReactionType {
   );
 }
 
+export function isReactionMode(value: unknown): value is ReactionMode {
+  return value === "single_thumb" || value === "five_buttons";
+}
+
+function isReactionModePayload(value: unknown): value is ReactionModePayload {
+  return (
+    isRecord(value) &&
+    typeof value.session === "string" &&
+    isReactionMode(value.mode) &&
+    Array.isArray(value.reactionTypes) &&
+    value.reactionTypes.every(isReactionType)
+  );
+}
+
 export function isBootstrapResponse(
   value: unknown,
 ): value is BootstrapResponse {
@@ -537,6 +626,7 @@ export function isBootstrapResponse(
     value.questions.every(isQuestionItem) &&
     Array.isArray(value.participants) &&
     value.participants.every(isParticipantItem) &&
+    isReactionMode(value.reactionMode) &&
     Array.isArray(value.reactionTypes) &&
     value.reactionTypes.every(isReactionType)
   );
@@ -571,8 +661,24 @@ export function isWsEnvelope(value: unknown): value is WsEnvelope {
       (p.reactions as unknown[]).every(isReactionSummary)
     );
   }
+  if (value.type === "reaction.mode.updated") {
+    return isReactionModePayload(value.payload);
+  }
+  if (value.type === "behavior.event.created") {
+    return (
+      isRecord(value.payload) &&
+      typeof value.payload.session === "string" &&
+      isRecord(value.payload.event)
+    );
+  }
   if (value.type === "poll.started") {
     return isPollStartedPayload(value.payload);
+  }
+  if (value.type === "poll.results.displayed") {
+    return isPollResultsDisplayPayload(value.payload);
+  }
+  if (value.type === "poll.results.hidden") {
+    return isPollResultsHiddenPayload(value.payload);
   }
 
   return false;
@@ -591,5 +697,72 @@ export function isPollStartedPayload(
     value.options.every((option) => typeof option === "string") &&
     typeof value.durationSec === "number" &&
     typeof value.startedAt === "string"
+  );
+}
+
+function isPollResultsDisplayTarget(
+  value: unknown,
+): value is PollResultsDisplayTarget {
+  return (
+    value === "frontend" ||
+    value === "client" ||
+    value === "both" ||
+    value === "none"
+  );
+}
+
+function isPollAnswerDetail(value: unknown): value is PollAnswerDetail {
+  return (
+    isRecord(value) &&
+    typeof value.name === "string" &&
+    typeof value.realName === "string" &&
+    typeof value.optionIndex === "number" &&
+    typeof value.responseMs === "number" &&
+    isNullableNumber(value.clientElapsedMs) &&
+    typeof value.createdAt === "string"
+  );
+}
+
+export function isPollResults(value: unknown): value is PollResults {
+  return (
+    isRecord(value) &&
+    typeof value.pollId === "number" &&
+    typeof value.runId === "number" &&
+    typeof value.question === "string" &&
+    Array.isArray(value.options) &&
+    value.options.every((option) => typeof option === "string") &&
+    typeof value.durationSec === "number" &&
+    typeof value.startedAt === "string" &&
+    typeof value.deliveredCount === "number" &&
+    typeof value.answerCount === "number" &&
+    typeof value.answerRate === "number" &&
+    isNullableNumber(value.averageResponseMs) &&
+    Array.isArray(value.optionCounts) &&
+    value.optionCounts.every((count) => typeof count === "number") &&
+    Array.isArray(value.answers) &&
+    value.answers.every(isPollAnswerDetail)
+  );
+}
+
+export function isPollResultsDisplayPayload(
+  value: unknown,
+): value is PollResultsDisplayPayload {
+  return (
+    isRecord(value) &&
+    typeof value.session === "string" &&
+    isPollResultsDisplayTarget(value.target) &&
+    isPollResults(value.results)
+  );
+}
+
+export function isPollResultsHiddenPayload(
+  value: unknown,
+): value is PollResultsHiddenPayload {
+  return (
+    isRecord(value) &&
+    typeof value.session === "string" &&
+    isNullableNumber(value.pollId) &&
+    isNullableNumber(value.runId) &&
+    isPollResultsDisplayTarget(value.target)
   );
 }

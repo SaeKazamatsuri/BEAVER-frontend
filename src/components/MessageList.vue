@@ -14,6 +14,12 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: "toggle-reaction", commentId: number, reactionKey: string): void;
+  (
+    e: "reaction-hovered",
+    commentId: number,
+    reactionKey: string,
+    reactionLabel: string,
+  ): void;
 }>();
 
 // 親から scrollToBottom() を呼び出せるように公開
@@ -39,6 +45,10 @@ defineExpose({ listWrapper });
         :reactions-disabled="props.reactionsDisabled === true"
         @toggle-reaction="
           (key: string) => emit('toggle-reaction', message.id, key)
+        "
+        @reaction-hovered="
+          (key: string, label: string) =>
+            emit('reaction-hovered', message.id, key, label)
         "
       />
     </ul>
