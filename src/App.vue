@@ -50,6 +50,7 @@ import { Icon } from "@iconify/vue";
 
 // コンポーネントのインポート
 import CommentInput from "./components/CommentInput.vue";
+import AdminScreen from "./components/AdminScreen.vue";
 import FeaturedComments from "./components/FeaturedComments.vue";
 import type { FeaturedCommentItem } from "./components/FeaturedComments.vue";
 import LoadingScreen from "./components/LoadingScreen.vue";
@@ -68,6 +69,8 @@ const STORAGE_KEYS = {
   realName: "beaver.frontend.realName",
   serverSessionId: "beaver.frontend.serverSessionId",
 } as const;
+
+const isAdminRoute = window.location.pathname.replace(/\/+$/, "") === "/admin";
 
 // === State ===
 const messages = ref<CommentItem[]>([]);
@@ -164,15 +167,13 @@ const canMutate = computed<boolean>(
   () => ready.value && !readonlyMode.value,
 );
 
-const visibleParticipants = computed<ParticipantItem[]>(() => {
-  if (!readonlyMode.value) return participants.value;
-
-  return participants.value.filter(
+const visibleParticipants = computed<ParticipantItem[]>(() =>
+  participants.value.filter(
     (participant) =>
       participant.name !== readonlyIdentity.name ||
       participant.realName !== readonlyIdentity.realName,
-  );
-});
+  ),
+);
 
 function reactionTotalOf(message: CommentItem): number {
   return message.reactions.reduce((total, reaction) => total + reaction.count, 0);
@@ -1670,10 +1671,13 @@ watch(userNote, () => {
 });
 
 // 初回描画前に localStorage から identity を復元しておく（登録画面のちらつき防止）。
-restoreStoredIdentity();
+if (!isAdminRoute) {
+  restoreStoredIdentity();
+}
 
 onMounted(() => {
   syncAppViewportHeight();
+  if (isAdminRoute) return;
   window.addEventListener("resize", syncAppViewportHeight);
   window.addEventListener("orientationchange", syncAppViewportHeight);
   window.visualViewport?.addEventListener("resize", syncAppViewportHeight);
@@ -1691,6 +1695,10 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   destroyed = true;
+  if (isAdminRoute) {
+    document.documentElement.style.removeProperty(APP_VIEWPORT_HEIGHT_CSS_VAR);
+    return;
+  }
   window.removeEventListener("resize", syncAppViewportHeight);
   window.removeEventListener("orientationchange", syncAppViewportHeight);
   window.visualViewport?.removeEventListener("resize", syncAppViewportHeight);
@@ -1716,9 +1724,11 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="beaver-root">
+    <AdminScreen v-if="isAdminRoute" />
+
     <!-- ロード中 / エラー画面 -->
     <LoadingScreen
-      v-if="loadError.length > 0 && !hasBootstrapped && ready"
+      v-else-if="loadError.length > 0 && !hasBootstrapped && ready"
       :logo-url="logoUrl"
       :load-error="loadError"
       @retry="loadBootstrap"
@@ -1837,59 +1847,71 @@ onBeforeUnmount(() => {
             type="button"
             class="beaver-main-tab"
             :class="{ 'is-active': activeMainTab === 'chat' }"
+            aria-label="チャット"
             @click="activeMainTab = 'chat'"
           >
-            チャット
+            <Icon icon="mdi:chat-outline" class="beaver-main-tab-icon" />
+            <span class="beaver-main-tab-label">チャット</span>
           </button>
           <button
             v-if="!readonlyMode"
             type="button"
             class="beaver-main-tab"
             :class="{ 'is-active': activeMainTab === 'note' }"
+            aria-label="メモ"
             @click="activeMainTab = 'note'"
           >
-            メモ
+            <Icon icon="mdi:note-edit-outline" class="beaver-main-tab-icon" />
+            <span class="beaver-main-tab-label">メモ</span>
           </button>
           <button
             v-if="!readonlyMode"
             type="button"
             class="beaver-main-tab"
+            aria-label="名前の変更"
             @click="openNicknameModal"
           >
-            名前の変更
+            <Icon icon="mdi:account-edit-outline" class="beaver-main-tab-icon" />
+            <span class="beaver-main-tab-label">名前の変更</span>
           </button>
           <button
             type="button"
             class="beaver-main-tab"
             :class="{ 'is-active': scrollLocked }"
             :aria-pressed="scrollLocked"
+            aria-label="スクロール固定"
             @click="toggleScrollLock"
           >
-            スクロール固定
+            <Icon
+              :icon="scrollLocked ? 'mdi:lock-outline' : 'mdi:lock-open-outline'"
+              class="beaver-main-tab-icon"
+            />
+            <span class="beaver-main-tab-label">スクロール固定</span>
           </button>
         </div>
 
-        <MessageList
-          v-if="activeMainTab === 'chat'"
-          ref="messageListRef"
-          :messages="messages"
-          :load-error="loadError"
-          :reaction-types="reactionTypes"
-          :resolve-stamp-path="resolveStampPath"
-          :reactions-disabled="readonlyMode"
-          @toggle-reaction="handleToggleReaction"
-          @reaction-hovered="handleReactionHovered"
-        />
+        <div v-if="activeMainTab === 'chat'" class="beaver-chat-panel">
+          <MessageList
+            ref="messageListRef"
+            :messages="messages"
+            :load-error="loadError"
+            :reaction-types="reactionTypes"
+            :resolve-stamp-path="resolveStampPath"
+            :reactions-disabled="readonlyMode"
+            @toggle-reaction="handleToggleReaction"
+            @reaction-hovered="handleReactionHovered"
+          />
 
-        <!-- 固定中に未閲覧の新着があるときだけ表示。クリックで最下部へ移動。 -->
-        <button
-          v-if="activeMainTab === 'chat' && hasNewComments"
-          type="button"
-          class="beaver-new-comment-banner"
-          @click="jumpToLatest"
-        >
-          新規コメント
-        </button>
+          <!-- 固定中に未閲覧の新着があるときだけ表示。クリックで最下部へ移動。 -->
+          <button
+            v-if="hasNewComments"
+            type="button"
+            class="beaver-new-comment-banner"
+            @click="jumpToLatest"
+          >
+            新規コメント
+          </button>
+        </div>
 
         <section
           v-if="activeMainTab === 'note' && !readonlyMode"
@@ -1952,7 +1974,7 @@ onBeforeUnmount(() => {
       </main>
 
       <!--
-        右サイドバー: 上 50% メンバー / 下 50% 注目されたコメント（しおり降順）
+        右サイドバー: 上 50% メンバー / 下 50% 注目されたコメント
         PC のみ表示（CSS で制御）
       -->
       <aside class="beaver-sidebar pc-only">
@@ -1983,7 +2005,6 @@ onBeforeUnmount(() => {
             }"
           >
             <img :src="resolveStampPath(stamp.stampPath)" alt="stamp" />
-            <span class="animated-stamp-sender">{{ stamp.name }}</span>
           </div>
         </transition-group>
       </div>

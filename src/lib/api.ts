@@ -1,23 +1,40 @@
 import type {
+  BehaviorEventItem,
   BootstrapResponse,
   CommentItem,
   CreateCommentPayload,
+  CreatePollPayload,
+  CreateSakuraCommentPayload,
   ExtractTopicsResponse,
+  GenerateSakuraNamesPayload,
+  GenerateSakuraNamesResponse,
   GenerateQuestionsResponse,
   LogUserQuestionInteractionPayload,
+  PollItem,
+  PollResults,
+  PollResultsDisplayResponse,
+  PollResultsDisplayTarget,
   RateQuestionsPayload,
+  ReactionModePayload,
   SaveNotePayload,
   SelectQuestionPayload,
+  SetReactionModePayload,
   SubmitPollAnswerPayload,
   UserActionLogPayload,
   UserNoteResponse,
 } from "./types";
 import {
   isBootstrapResponse,
+  isBehaviorEventItem,
   isCommentItem,
   isErrorResponse,
   isExtractTopicsResponse,
+  isGenerateSakuraNamesResponse,
   isGenerateQuestionsResponse,
+  isPollItem,
+  isPollResults,
+  isPollResultsDisplayResponse,
+  isReactionModePayload,
   isUserNoteResponse,
 } from "./types";
 
@@ -345,4 +362,165 @@ export async function rateQuestions(
     body: JSON.stringify(payload),
   });
   if (!response.ok) throw new Error(await parseErrorMessage(response));
+}
+
+export async function fetchReactionMode(
+  session: string,
+): Promise<ReactionModePayload> {
+  const url = buildApiUrl("/api/reaction-mode");
+  if (session.trim().length > 0) url.searchParams.set("session", session);
+  const response = await fetch(url, { credentials: "include" });
+  if (!response.ok) throw new Error(await parseErrorMessage(response));
+  const data: unknown = await response.json();
+  if (!isReactionModePayload(data)) {
+    throw new Error("Invalid reaction mode response");
+  }
+  return data;
+}
+
+export async function setReactionMode(
+  payload: SetReactionModePayload,
+): Promise<ReactionModePayload> {
+  const response = await fetch(buildApiUrl("/api/client/reaction-mode"), {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) throw new Error(await parseErrorMessage(response));
+  const data: unknown = await response.json();
+  if (!isReactionModePayload(data)) {
+    throw new Error("Invalid reaction mode response");
+  }
+  return data;
+}
+
+export async function fetchPolls(session: string): Promise<PollItem[]> {
+  const url = buildApiUrl("/api/client/polls");
+  if (session.trim().length > 0) url.searchParams.set("session", session);
+  const response = await fetch(url, { credentials: "include" });
+  if (!response.ok) throw new Error(await parseErrorMessage(response));
+  const data: unknown = await response.json();
+  if (!Array.isArray(data) || !data.every(isPollItem)) {
+    throw new Error("Invalid polls response");
+  }
+  return data;
+}
+
+export async function createPoll(payload: CreatePollPayload): Promise<PollItem> {
+  const response = await fetch(buildApiUrl("/api/client/polls"), {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) throw new Error(await parseErrorMessage(response));
+  const data: unknown = await response.json();
+  if (!isPollItem(data)) throw new Error("Invalid poll response");
+  return data;
+}
+
+export async function startPoll(
+  session: string,
+  pollId: number,
+): Promise<void> {
+  const response = await fetch(buildApiUrl("/api/client/polls/start"), {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ session, pollId }),
+  });
+  if (!response.ok) throw new Error(await parseErrorMessage(response));
+}
+
+export async function fetchPollResults(
+  session: string,
+  pollId: number,
+  runId?: number,
+): Promise<PollResults> {
+  const url = buildApiUrl("/api/client/poll-results");
+  url.searchParams.set("session", session);
+  url.searchParams.set("pollId", String(pollId));
+  if (runId !== undefined) url.searchParams.set("runId", String(runId));
+  const response = await fetch(url, { credentials: "include" });
+  if (!response.ok) throw new Error(await parseErrorMessage(response));
+  const data: unknown = await response.json();
+  if (!isPollResults(data)) throw new Error("Invalid poll results response");
+  return data;
+}
+
+export async function setPollResultsDisplay(payload: {
+  session: string;
+  pollId: number;
+  target: PollResultsDisplayTarget;
+  runId?: number;
+}): Promise<PollResultsDisplayResponse> {
+  const response = await fetch(buildApiUrl("/api/client/poll-results/display"), {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) throw new Error(await parseErrorMessage(response));
+  const data: unknown = await response.json();
+  if (!isPollResultsDisplayResponse(data)) {
+    throw new Error("Invalid poll display response");
+  }
+  return data;
+}
+
+export async function generateSakuraNames(
+  payload: GenerateSakuraNamesPayload,
+): Promise<GenerateSakuraNamesResponse> {
+  const response = await fetch(buildApiUrl("/api/client/sakura-names/generate"), {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) throw new Error(await parseErrorMessage(response));
+  const data: unknown = await response.json();
+  if (!isGenerateSakuraNamesResponse(data)) {
+    throw new Error("Invalid sakura names response");
+  }
+  return data;
+}
+
+export async function postSakuraComment(
+  payload: CreateSakuraCommentPayload,
+): Promise<CommentItem> {
+  const response = await fetch(buildApiUrl("/api/client/sakura-comments"), {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) throw new Error(await parseErrorMessage(response));
+  const data: unknown = await response.json();
+  if (!isCommentItem(data)) throw new Error("Invalid sakura comment response");
+  return data;
+}
+
+export async function fetchBehaviorEvents(params: {
+  session: string;
+  limit: number;
+  eventType: string;
+  actorRealName: string;
+}): Promise<BehaviorEventItem[]> {
+  const url = buildApiUrl("/api/client/behavior-events");
+  url.searchParams.set("session", params.session);
+  url.searchParams.set("limit", String(params.limit));
+  if (params.eventType.trim().length > 0) {
+    url.searchParams.set("eventType", params.eventType.trim());
+  }
+  if (params.actorRealName.trim().length > 0) {
+    url.searchParams.set("actorRealName", params.actorRealName.trim());
+  }
+  const response = await fetch(url, { credentials: "include" });
+  if (!response.ok) throw new Error(await parseErrorMessage(response));
+  const data: unknown = await response.json();
+  if (!Array.isArray(data) || !data.every(isBehaviorEventItem)) {
+    throw new Error("Invalid behavior events response");
+  }
+  return data;
 }

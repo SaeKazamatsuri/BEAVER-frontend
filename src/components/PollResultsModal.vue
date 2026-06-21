@@ -22,9 +22,11 @@ function optionPercentage(index: number): number {
 function optionBarWidth(index: number): string {
   const results = props.results;
   if (results === null) return "0%";
+  const count = optionCount(index);
+  if (count <= 0) return "0%";
   const maxCount = Math.max(...results.optionCounts, 0);
   if (maxCount <= 0) return "0%";
-  return `${Math.max(4, (optionCount(index) / maxCount) * 100)}%`;
+  return `${(count / maxCount) * 100}%`;
 }
 </script>
 
@@ -59,9 +61,9 @@ function optionBarWidth(index: number): string {
           class="beaver-poll-results-row"
         >
           <div class="beaver-poll-results-label">{{ option }}</div>
-          <div class="beaver-poll-results-axis" aria-hidden="true"></div>
           <div class="beaver-poll-results-bar-area">
             <div
+              v-if="optionCount(index) > 0"
               class="beaver-poll-results-bar"
               :style="{ width: optionBarWidth(index) }"
             ></div>

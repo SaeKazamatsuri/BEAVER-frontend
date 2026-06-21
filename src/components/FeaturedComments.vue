@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import { Icon } from "@iconify/vue";
 
-// しおり件数が多い「注目されたコメント」を降順で表示する。
-// 件数というのは「能動的に注目された度合い」であり、しおり降順がそのまま注目度の順位になる。
+// リアクション数が多い「注目されたコメント」を降順で表示する。
 export interface FeaturedCommentItem {
   id: number;
   name: string;
@@ -30,7 +29,7 @@ const emit = defineEmits<{
           @click="emit('select', item.id)"
         >
           <span class="beaver-featured-count">
-            <Icon icon="mdi:bookmark" class="beaver-featured-icon" />
+            <Icon icon="mdi:crown" class="beaver-featured-icon" />
             {{ item.count }}
           </span>
           <span class="beaver-featured-body">
@@ -40,6 +39,8 @@ const emit = defineEmits<{
         </button>
       </li>
     </ul>
-    <p v-else class="beaver-featured-empty">まだしおりされたコメントはありません。</p>
+    <p v-else class="beaver-featured-empty">
+      まだ注目されたコメントはありません。
+    </p>
   </div>
 </template>

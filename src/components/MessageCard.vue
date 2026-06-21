@@ -78,7 +78,6 @@ const highlightClass = computed(() => {
         :aria-label="rt.label"
       >
         <span class="reaction-emoji" aria-hidden="true">{{ rt.emoji }}</span>
-        <span class="reaction-label">{{ rt.label }}</span>
         <span v-if="getReactionCount(rt.key) > 0" class="reaction-count">
           {{ getReactionCount(rt.key) }}
         </span>

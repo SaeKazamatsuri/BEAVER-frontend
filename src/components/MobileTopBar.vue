@@ -50,7 +50,7 @@ function handleSelect(commentId: number): void {
         @click="toggle('featured')"
       >
         <span>
-          <Icon icon="mdi:bookmark" class="mr-1" style="vertical-align: -0.125em" />
+          <Icon icon="mdi:crown" class="mr-1" style="vertical-align: -0.125em" />
           注目 ({{ featured.length }})
         </span>
         <span class="mobile-toggle-icon" :class="{ open: openPanel === 'featured' }">▾</span>

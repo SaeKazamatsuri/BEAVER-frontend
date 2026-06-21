@@ -60,6 +60,22 @@ export interface PollStartedPayload {
   startedAt: string;
 }
 
+export interface PollItem {
+  id: number;
+  session: string;
+  question: string;
+  options: string[];
+  durationSec: number;
+  createdAt: string;
+}
+
+export interface CreatePollPayload {
+  session: string;
+  question: string;
+  options: string[];
+  durationSec: number;
+}
+
 // 表示中のアンケート。startedAtMs は WS 受信時刻（ローカル時計）でカウントダウンの基点。
 export interface ActivePoll extends PollStartedPayload {
   startedAtMs: number;
@@ -113,6 +129,10 @@ export interface PollResultsHiddenPayload {
   runId: number | null;
   target: PollResultsDisplayTarget;
 }
+
+export type PollResultsDisplayResponse =
+  | { state: "displayed"; payload: PollResultsDisplayPayload }
+  | { state: "hidden"; payload: PollResultsHiddenPayload };
 
 // --- 参加者 ---
 
@@ -205,6 +225,42 @@ export interface ReactionModePayload {
   session: string;
   mode: ReactionMode;
   reactionTypes: ReactionType[];
+}
+
+export interface SetReactionModePayload {
+  session: string;
+  mode: ReactionMode;
+  operatorName: string;
+}
+
+export interface GenerateSakuraNamesPayload {
+  session: string;
+  participantNames: string[];
+}
+
+export interface GenerateSakuraNamesResponse {
+  candidates: string[];
+}
+
+export interface CreateSakuraCommentPayload {
+  session: string;
+  displayName: string;
+  text: string;
+  operatorName: string;
+}
+
+export interface BehaviorEventItem {
+  id: number;
+  session: string;
+  actorType: string;
+  actorName: string;
+  actorRealName: string;
+  eventType: string;
+  targetType: string | null;
+  targetId: number | null;
+  occurredAt: string;
+  receivedAt: string;
+  payload: Record<string, unknown>;
 }
 
 // --- Bootstrap レスポンス ---
@@ -601,13 +657,53 @@ export function isReactionMode(value: unknown): value is ReactionMode {
   return value === "single_thumb" || value === "five_buttons";
 }
 
-function isReactionModePayload(value: unknown): value is ReactionModePayload {
+export function isReactionModePayload(value: unknown): value is ReactionModePayload {
   return (
     isRecord(value) &&
     typeof value.session === "string" &&
     isReactionMode(value.mode) &&
     Array.isArray(value.reactionTypes) &&
     value.reactionTypes.every(isReactionType)
+  );
+}
+
+export function isPollItem(value: unknown): value is PollItem {
+  return (
+    isRecord(value) &&
+    typeof value.id === "number" &&
+    typeof value.session === "string" &&
+    typeof value.question === "string" &&
+    Array.isArray(value.options) &&
+    value.options.every((option) => typeof option === "string") &&
+    typeof value.durationSec === "number" &&
+    typeof value.createdAt === "string"
+  );
+}
+
+export function isGenerateSakuraNamesResponse(
+  value: unknown,
+): value is GenerateSakuraNamesResponse {
+  return (
+    isRecord(value) &&
+    Array.isArray(value.candidates) &&
+    value.candidates.every((candidate) => typeof candidate === "string")
+  );
+}
+
+export function isBehaviorEventItem(value: unknown): value is BehaviorEventItem {
+  return (
+    isRecord(value) &&
+    typeof value.id === "number" &&
+    typeof value.session === "string" &&
+    typeof value.actorType === "string" &&
+    typeof value.actorName === "string" &&
+    typeof value.actorRealName === "string" &&
+    typeof value.eventType === "string" &&
+    isNullableString(value.targetType) &&
+    isNullableNumber(value.targetId) &&
+    typeof value.occurredAt === "string" &&
+    typeof value.receivedAt === "string" &&
+    isRecord(value.payload)
   );
 }
 
@@ -765,4 +861,17 @@ export function isPollResultsHiddenPayload(
     isNullableNumber(value.runId) &&
     isPollResultsDisplayTarget(value.target)
   );
+}
+
+export function isPollResultsDisplayResponse(
+  value: unknown,
+): value is PollResultsDisplayResponse {
+  if (!isRecord(value) || typeof value.state !== "string") return false;
+  if (value.state === "displayed") {
+    return isPollResultsDisplayPayload(value.payload);
+  }
+  if (value.state === "hidden") {
+    return isPollResultsHiddenPayload(value.payload);
+  }
+  return false;
 }
