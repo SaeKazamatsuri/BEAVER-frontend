@@ -29,7 +29,7 @@ const emit = defineEmits<{
           @click="emit('select', item.id)"
         >
           <span class="beaver-featured-count">
-            <Icon icon="mdi:crown" class="beaver-featured-icon" />
+            <Icon icon="mdi:thumb-up" class="beaver-featured-icon" />
             {{ item.count }}
           </span>
           <span class="beaver-featured-body">

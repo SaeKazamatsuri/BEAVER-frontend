@@ -159,6 +159,17 @@ const readonlyIdentity = {
   realName: "admin",
 } as const;
 
+function isReservedAdminIdentityValue(value: string): boolean {
+  return value.trim().toLowerCase() === readonlyIdentity.name;
+}
+
+function hasReservedAdminIdentity(name: string, actualName: string): boolean {
+  return (
+    isReservedAdminIdentityValue(name) ||
+    isReservedAdminIdentityValue(actualName)
+  );
+}
+
 const hasBootstrapped = computed<boolean>(
   () => serverSessionId.value.length > 0,
 );
@@ -231,6 +242,17 @@ function restoreStoredIdentity(): void {
     ready.value = false;
     return;
   }
+  if (hasReservedAdminIdentity(storedName, storedRealName)) {
+    localStorage.removeItem(STORAGE_KEYS.username);
+    localStorage.removeItem(STORAGE_KEYS.realName);
+    username.value = "";
+    realName.value = "";
+    nicknameDraft.value = "";
+    realNameDraft.value = "";
+    authError.value = "adminは管理用の名前のため使用できません。";
+    ready.value = false;
+    return;
+  }
   username.value = storedName;
   realName.value = storedRealName;
   nicknameDraft.value = storedName;
@@ -253,6 +275,10 @@ function registerIdentity(): void {
   const actualName = realNameDraft.value.trim();
   if (nickname.length === 0 || actualName.length === 0) {
     authError.value = "ニックネームと本名を入力してください。";
+    return;
+  }
+  if (hasReservedAdminIdentity(nickname, actualName)) {
+    authError.value = "adminは管理用の名前のため使用できません。";
     return;
   }
   authError.value = "";
@@ -315,6 +341,10 @@ function saveNicknameChange(): void {
   const nickname = nicknameEditDraft.value.trim();
   if (nickname.length === 0) {
     nicknameChangeError.value = "ニックネームを入力してください。";
+    return;
+  }
+  if (isReservedAdminIdentityValue(nickname)) {
+    nicknameChangeError.value = "adminは管理用の名前のため使用できません。";
     return;
   }
   nicknameChangePending.value = true;
